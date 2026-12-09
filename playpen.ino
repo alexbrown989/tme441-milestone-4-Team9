@@ -442,22 +442,20 @@ bool organizedDelivery(int id) {
   if(!gripBlock(id,true)||!faceHeading(-PI/2)) return false;
   // The lift has already flipped the cube. Do not rock or push the chassis.
   dropPosition(dx,dy);
-  // A fixed forward move can overshoot the narrow zone. Use the measured pose.
-  travel=dy-RETURN_FINAL_Y_CM;
-  // Correct a small lateral error on the forward leg, then restore the flip axis.
-  // Large errors require manual inspection rather than a sideways turn near cubes.
-  float lateral=sx-dx;
-  if(travel<0.5f || travel>SECOND_FLIP_FORWARD_CM+8.0f || fabsf(lateral)>4.0f) {
-    Serial.println(F("Second release would miss slot; holding cube.")); return false;
+  if(!returnDropClear(dx,dy,sx)) {
+    Serial.print(F("Placement correction X=")); Serial.print(dx,2); Serial.print(F(" Y=")); Serial.print(dy,2); Serial.print(F(" slot=")); Serial.println(sx,2);
+    // Only reposition if needed to fit the return rectangle, not to flip.
+    travel=dy-RETURN_FINAL_Y_CM;
+    float lateral=sx-dx;
+    if(travel<0.5f || travel>18.0f || fabsf(lateral)>4.0f) return false;
+    float correction=atan2f(lateral,travel);
+    if(fabsf(correction)>35.0f*PI/180.0f) return false;
+    if(!faceHeading(-PI/2+correction)||!checkedStraight(hypotf(travel,lateral),true)||!faceHeading(-PI/2)) return false;
+    dropPosition(dx,dy);
+    if(!returnDropClear(dx,dy,sx)) return false;
+  } else {
+    Serial.println(F("Second lift complete; release in place."));
   }
-  float correction=atan2f(lateral,travel);
-  if(fabsf(correction)>25.0f*PI/180.0f) return false;
-  if(!faceHeading(-PI/2+correction)||!checkedStraight(hypotf(travel,lateral),true)||!faceHeading(-PI/2)) return false;
-  dropPosition(dx,dy);
-  if(!cubeInReturnZone(dx,dy)||fabsf(dx-sx)>RETURN_X_TOL_CM) return false;
-  // Check the modeled footprint against previously delivered cubes.
-  for(int k=1;k<=TAG_COUNT;++k) if(tagMap[k].removed &&
-    hypotf(dx-tagMap[k].x,dy-tagMap[k].y)<BLOCK_WIDTH_CM*1.414214f) return false;
   if(!setClawOpen(true)) return false;
   delay(FLIP_SETTLE_MS);
   Serial.print(F("Return slot ")); Serial.print(slot+1); Serial.print(F(" estimated X="));
