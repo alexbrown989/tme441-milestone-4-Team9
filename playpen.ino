@@ -188,6 +188,7 @@ bool gripBlock(int id, bool outside) {
   if (!shiftSideways(shift)) { motionFault = true; return false; }
   if (!finalGripDrive(gap - GRIP_DEPTH_CM, outside)) return false;
   if (!setClawOpen(false)) return false;
+  // The tightened gear flips the cube as it lifts.
   moveServo(SERVO_LIFT); delay(SERVO_SETTLE_MS);
   return true;
 }
@@ -199,7 +200,7 @@ void dropPosition(float &x, float &y) {
   y += LIFTED_CUBE_REACH_CM * sinf(poseTheta) + CLAW_LEFT_OFFSET_CM * cosf(poseTheta);
 }
 
-/** Carry directly toward the selected edge and release for the first tip.
+/** Carry the already flipped cube toward the selected edge and release.
  * exit supplies outward heading and target center; return true on completion.
  */
 bool firstTip(const ExitPlan &exit) {
@@ -213,7 +214,7 @@ bool firstTip(const ExitPlan &exit) {
   return true;
 }
 
-/** Back up, reacquire the same ID, lift and carry forward for the second tip.
+/** Back up for pickup clearance, reacquire the same ID, lift and release.
  * id selects the original block; exit preserves the same outward direction.
  */
 bool secondTip(int id, const ExitPlan &exit) {
@@ -221,8 +222,10 @@ bool secondTip(int id, const ExitPlan &exit) {
       !faceHeading(exit.heading)) return false;
   delay(SCAN_SETTLE_MS);
   if (!gripBlock(id, true)) return false;
-  // Preserve the outward orientation so the second tip is in the same direction.
-  if (!faceHeading(exit.heading) || !checkedStraight(SECOND_FLIP_FORWARD_CM, true)) return false;
+  // The second lift flips the cube again; no additional push.
+  float x,y; dropPosition(x,y);
+  float half=BLOCK_WIDTH_CM/2;
+  if (!(exit.side==0?x<=-half:exit.side==1?x>=FIELD_CM+half:exit.side==2?y<=-half:y>=FIELD_CM+half)) return false;
   if (!setClawOpen(true)) return false;
   delay(FLIP_SETTLE_MS);
   Serial.println(F("Second release complete; inspect actual inversion."));
@@ -338,16 +341,22 @@ int carryWaypoint(float x,float y,int id) {
     if(!carryClear(ax,ay,x,y,id)) return 0;
     float heading=atan2f(y-ay,x-ax);
     if(fabsf(wrapAngle(heading-poseTheta))>5.0f*PI/180.0f&&!carryTurnClear(id)) return 0;
-    if(!faceHeading(heading)) return -1;
-    delay(SCAN_SETTLE_MS);
+    // Skip tiny heading corrections that only cause extra braking.
+    if(fabsf(wrapAngle(heading-poseTheta))>0.5f*PI/180.0f) {
+      if(!faceHeading(heading)) return -1;
+      delay(SCAN_SETTLE_MS);
+    }
     if(!checkCarryView(id)) return -1;
     fieldPosition(ax,ay); d=hypotf(x-ax,y-ay);
     if(!carryClear(ax,ay,x,y,id)) return 0;
     float step=min(d,CARRY_STEP_CM);
     // An echo near the lifted payload may be the payload itself. A farther
-    // obstruction within the next move is a reason to stop and try another route.
+    // obstruction shortens the next leg; stop if no useful clearance remains.
     float echo=readSonarCm();
-    if(echo>=0 && (echo<8.0f || (echo>GRIP_DEPTH_CM+8.0f && echo<step+STAGING_DEPTH_CM))) return 0;
+    if(echo>=0 && echo<8.0f) return 0;
+    if(echo>GRIP_DEPTH_CM+8.0f) step=min(step,echo-STAGING_DEPTH_CM);
+    if(step<1.0f) return 0;
+    Serial.print(F("Loaded leg cm=")); Serial.println(step,1);
     if(!checkedStraight(step,false)) return -1;
   }
   return 0;
@@ -406,8 +415,16 @@ int chooseReturnSlot(int id) {
   return -1;
 }
 
-/** Place one cube in a free return slot. Two releases facing negative Y.
- * Return true on estimated placement; actual inversion is not sensed.
+/** True when the estimated cube fits the zone and clears prior drops. */
+bool returnDropClear(float x,float y,float sx) {
+  if (!cubeInReturnZone(x,y)||fabsf(x-sx)>RETURN_X_TOL_CM) return false;
+  for(int k=1;k<=TAG_COUNT;++k) if(tagMap[k].removed &&
+    hypotf(x-tagMap[k].x,y-tagMap[k].y)<BLOCK_WIDTH_CM*1.414214f) return false;
+  return true;
+}
+
+/** Place one cube in a free return slot. Both lifts flip; the second release
+ * normally happens in place. Return true on estimated placement, not inversion proof.
  */
 bool organizedDelivery(int id) {
   int slot=chooseReturnSlot(id);
@@ -415,7 +432,7 @@ bool organizedDelivery(int id) {
   float sx=returnSlotX(slot);
   float dx,dy; dropPosition(dx,dy);
   if(fabsf(dx-sx)>RETURN_X_TOL_CM) return false;
-  // First tip near the inner side of the zone, leaving room for the second.
+  // Deliver the first flipped cube. Aim nearer the center, not the outer edge.
   float travel=dy-RETURN_FIRST_Y_CM;
   if(travel<0||!checkedStraight(travel,true)||!setClawOpen(true)) return false;
   delay(FLIP_SETTLE_MS);
@@ -423,23 +440,22 @@ bool organizedDelivery(int id) {
   if(!checkedStraight(-FLIP_RETREAT_CM,true)||!shiftSideways(CLAW_LEFT_OFFSET_CM)||!faceHeading(-PI/2)) return false;
   delay(SCAN_SETTLE_MS);
   if(!gripBlock(id,true)||!faceHeading(-PI/2)) return false;
+  // The lift has already flipped the cube. Do not rock or push the chassis.
   dropPosition(dx,dy);
-  // A fixed forward move can overshoot the narrow zone. Use the measured pose.
-  travel=dy-RETURN_FINAL_Y_CM;
-  // Correct a small lateral error on the forward leg, then restore the flip axis.
-  // Large errors require manual inspection rather than a sideways turn near cubes.
-  float lateral=sx-dx;
-  if(travel<0.5f || travel>SECOND_FLIP_FORWARD_CM+8.0f || fabsf(lateral)>4.0f) {
-    Serial.println(F("Second release would miss slot; holding cube.")); return false;
+  if(!returnDropClear(dx,dy,sx)) {
+    Serial.print(F("Placement correction X=")); Serial.print(dx,2); Serial.print(F(" Y=")); Serial.print(dy,2); Serial.print(F(" slot=")); Serial.println(sx,2);
+    // Only reposition if needed to fit the return rectangle, not to flip.
+    travel=dy-RETURN_FINAL_Y_CM;
+    float lateral=sx-dx;
+    if(travel<0.5f || travel>18.0f || fabsf(lateral)>4.0f) return false;
+    float correction=atan2f(lateral,travel);
+    if(fabsf(correction)>35.0f*PI/180.0f) return false;
+    if(!faceHeading(-PI/2+correction)||!checkedStraight(hypotf(travel,lateral),true)||!faceHeading(-PI/2)) return false;
+    dropPosition(dx,dy);
+    if(!returnDropClear(dx,dy,sx)) return false;
+  } else {
+    Serial.println(F("Second lift complete; release in place."));
   }
-  float correction=atan2f(lateral,travel);
-  if(fabsf(correction)>25.0f*PI/180.0f) return false;
-  if(!faceHeading(-PI/2+correction)||!checkedStraight(hypotf(travel,lateral),true)||!faceHeading(-PI/2)) return false;
-  dropPosition(dx,dy);
-  if(!cubeInReturnZone(dx,dy)||fabsf(dx-sx)>RETURN_X_TOL_CM) return false;
-  // Check the modeled footprint against previously delivered cubes.
-  for(int k=1;k<=TAG_COUNT;++k) if(tagMap[k].removed &&
-    hypotf(dx-tagMap[k].x,dy-tagMap[k].y)<BLOCK_WIDTH_CM*1.414214f) return false;
   if(!setClawOpen(true)) return false;
   delay(FLIP_SETTLE_MS);
   Serial.print(F("Return slot ")); Serial.print(slot+1); Serial.print(F(" estimated X="));

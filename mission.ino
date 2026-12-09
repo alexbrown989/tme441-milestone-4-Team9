@@ -66,7 +66,7 @@ bool testCubeApproach() {
   return approachCube(shift, travel);
 }
 
-/** Execute grip, pivot lift, carry and gravity-assisted flip. Return: command
+/** Execute grip, pivot lift/flip and stationary release. Return: command
  * completion only; lift, grip, top face and damage require physical inspection.
  */
 bool runCubeMission() {
@@ -77,14 +77,8 @@ bool runCubeMission() {
   if (!setClawOpen(false)) return false; // Maintain holding torque.
   Serial.println(F("LIFT: servo pulls string around pivot"));
   moveServo(SERVO_LIFT); delay(SERVO_SETTLE_MS);
-  Serial.println(F("CARRY: backward then forward"));
-  if (!driveDistance(-CARRY_DISTANCE_CM) || !driveDistance(CARRY_DISTANCE_CM)) {
-    stopDriving();
-    Serial.println(F("Drive failed; grip stays powered. Support cube before recovery."));
-    return false;
-  }
-  // Same lift angle is used for gravity-assisted release. Verify it actually tips.
-  Serial.println(F("FLIP: release at lift angle"));
+  // The tightened gear flips during lift, so release without rocking the chassis.
+  Serial.println(F("RELEASE: lift completed flip"));
   if (!setClawOpen(true)) return false;
   delay(FLIP_SETTLE_MS);
   // Retreat before lowering the claw so it cannot hit the placed cube.

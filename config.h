@@ -15,7 +15,6 @@ const int STEPPER_RPM = 15;   // Claw speed; start at 10-15 RPM. Reduce if it st
 const int SERVO_LIFT = 180;   // Pivot lift / gravity-flip angle, 0-180 degrees.
 const int SERVO_DOWN = 0;     // Lowered pivot reference, 0-180 degrees; verify.
 const unsigned long SERVO_SETTLE_MS = 1000; // Wait for pivot, NOT servo speed.
-const float CARRY_DISTANCE_CM = 15.0f; // Drive back and forward with cube lifted.
 
 // Derived motor settings: normally leave these alone.
 const int STEPS_PER_REV = 2048; // Nominal motor output shaft steps/revolution.
@@ -79,9 +78,9 @@ const unsigned long SCAN_SETTLE_MS = 250;
 const bool USE_RETURN_ZONE = true; // false restores the normal nearest-edge removal.
 const float RETURN_MIN_X_CM = 50.0f, RETURN_MAX_X_CM = 100.0f;
 const float RETURN_MIN_Y_CM = -25.0f, RETURN_MAX_Y_CM = 0.0f;
-const float RETURN_FIRST_Y_CM = -7.0f, RETURN_FINAL_Y_CM = -17.0f;
+const float RETURN_FIRST_Y_CM = -12.0f, RETURN_FINAL_Y_CM = -17.0f; // Second target only if repositioning is required.
 const float RETURN_STAGE_Y_CM = 46.0f; // Turn inside before approaching the return zone.
-const float CARRY_STEP_CM = 12.0f; // Stop to check for obstacles between moves.
+const float CARRY_STEP_CM = 18.0f; // Longer loaded legs; check sensors before each leg.
 const float CARRY_HALF_WIDTH_CM = 15.0f; // Estimated straight swept half-width; measure.
 const float RETURN_X_TOL_CM = 2.0f; // Estimated placement tolerance, not a measured accuracy.
 const float M4_TAG_RANGE_SCALE = 1383.3f; // Mean of 30*44, 50*28, 55*26 (measured).
@@ -101,7 +100,6 @@ const float SONAR_LEFT_CM = SENSOR_LEFT_CM;
 const float DROP_OUTSIDE_CM = 14.0f;
 const float FLIP_RETREAT_CM = 15.0f;
 const float LIFTED_CUBE_REACH_CM = SONAR_FORWARD_CM + GRIP_DEPTH_CM + BLOCK_WIDTH_CM/2;
-const float SECOND_FLIP_FORWARD_CM = 10.0f;
 const int ENCODER_TEST_PWM = 110; // Wheels off the ground only.
 const unsigned long ENCODER_TEST_MS = 500;
 struct ExitPlan { float heading; float x, y; int side; };
