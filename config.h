@@ -25,7 +25,7 @@ const unsigned long FLIP_SETTLE_MS = 1000; // Wait for cube to settle after rele
 
 // 3. ULTRASONIC CUBE APPROACH (no camera calibration required).
 // All depth measurements are from the ultrasonic sensor FACE to the cube FACE.
-const float GRIP_DEPTH_CM = 18.5f; // Team 9 successful M3 gripping distance.
+const float GRIP_DEPTH_CM = 18.0f; // Team 9 updated gripping distance.
 const float STAGING_DEPTH_CM = 30.0f; // Clearance for sideways alignment turns.
 // Positive means claw is LEFT of sonar. Assumes sonar is in line with camera.
 const float CLAW_LEFT_OFFSET_CM = 5.5f; // Measured camera-to-claw; assumes sonar aligns with camera.
@@ -71,11 +71,13 @@ const float CENTER_CM = FIELD_CM / 2.0f;
 // Estimate inferred from reported 15 cm center undershoot; measure actual axle.
 const float START_X_CM = 19.4f, START_Y_CM = 19.4f;
 const float BODY_CLEARANCE_CM = 28.0f; // Estimated swept radius; measure.
+const float PICKUP_AXLE_CLEARANCE_CM = 20.0f; // Estimated chassis clearance for straight final pickup only; verify.
 const float MAX_INSET_ERROR_CM = 5.0f; // Small odometry overshoot only.
 const float SCAN_ANGLE_DEG = 15.0f; // Turn, stop, settle, read all IDs.
 const unsigned long SCAN_SETTLE_MS = 250;
-const float VERIFY_OFFSET_CM = 25.0f;
-const float M4_TAG_RANGE_SCALE = 1800.0f; // Estimate ONLY; calibrate with D at 30/50/80 cm.
+const float CORNER_INSET_CM = 45.0f; // Keep axle inside the estimated swept clearance.
+const float M4_TAG_RANGE_SCALE = 1383.3f; // Mean of 30*44, 50*28, 55*26 (measured).
+const float CAMERA_RELIABLE_RANGE_CM = 55.0f; // Observed recognition limit; planning reference, not a cutoff.
 const float ALIGN_TOL_DEG = 5.0f; // Avoid tiny oscillating turns.
 const float CAMERA_APPROACH_STEP_CM = 15.0f; // Remeasure tag between short moves.
 const float SONAR_HANDOFF_CM = 40.0f; // Use echo for final staging if consistent.

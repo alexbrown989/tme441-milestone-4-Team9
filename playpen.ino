@@ -1,4 +1,4 @@
-/* M4: center, scan, remove nearest block, repeat, return home. */
+/* M4: center and inset corners, remove detected blocks, repeat, return home. */
 
 /** Choose the nearest edge to block center x,y (cm). Return outward heading and drop point. */
 ExitPlan nearestExit(float x, float y) {
@@ -57,6 +57,26 @@ bool checkedStraight(float cm, bool outside) {
   return true;
 }
 
+/** Final straight grip movement (cm), after all alignment turns are complete.
+ * Near an edge, the axle may enter the chassis-only clearance zone. No search
+ * turns are allowed there. The claw points at a verified inside block.
+ */
+bool finalGripDrive(float cm, bool outside) {
+  if (outside) return checkedStraight(cm, true);
+  float x, y; fieldPosition(x, y);
+  float nx = x + cm*cosf(poseTheta), ny = y + cm*sinf(poseTheta);
+  float m = PICKUP_AXLE_CLEARANCE_CM;
+  if (!insideField(x,y) || nx < m || ny < m || nx > FIELD_CM-m || ny > FIELD_CM-m) {
+    Serial.println(F("Final grip exceeds chassis clearance.")); return false;
+  }
+  if (!driveDistance(cm)) { motionFault = true; return false; }
+  fieldPosition(x,y);
+  if (x < m || y < m || x > FIELD_CM-m || y > FIELD_CM-m) {
+    motionFault = true; return false;
+  }
+  return true;
+}
+
 /** Go toward an interior waypoint x,y (cm). Return 1 reached, 0 obstacle, -1 fault.
  * Check sonar before the long straight drive; stop short of a detected obstacle.
  */
@@ -94,24 +114,6 @@ int goInterior(float x, float y) {
 
 /** Go to the 75,75 cm center from the current pose. Return true if reached. */
 bool goCenter() { invalidateMap(); return goInterior(CENTER_CM, CENTER_CM) == 1; }
-
-/** Move to a nearby verification viewpoint instead of repeating a blind center scan.
- * Return true if an interior viewpoint was reached, false if all routes are blocked.
- */
-bool verificationView() {
-  // Try a few short radial viewpoints; no S-pattern or camera calls while driving.
-  const float points[4][2] = {{CENTER_CM - VERIFY_OFFSET_CM, CENTER_CM},
-    {CENTER_CM, CENTER_CM - VERIFY_OFFSET_CM}, {CENTER_CM + VERIFY_OFFSET_CM, CENTER_CM},
-    {CENTER_CM, CENTER_CM + VERIFY_OFFSET_CM}};
-  for (int i = 0; i < 4; ++i) {
-    float x, y; fieldPosition(x, y);
-    if (hypotf(points[i][0] - x, points[i][1] - y) < 10.0f) continue;
-    int result = goInterior(points[i][0], points[i][1]);
-    if (result == 1) return true;
-    if (result < 0) return false;
-  }
-  return false;
-}
 
 /** Approach the identified block using M3's sonar staging and side-shift geometry.
  * id selects the block; outside permits regripping outside during removal.
@@ -184,7 +186,7 @@ bool gripBlock(int id, bool outside) {
   float shift = gap * tanf(tag.heading * PI / 180.0f) - CLAW_LEFT_OFFSET_CM;
   if (!outside && !insideField(x - shift * sinf(poseTheta), y + shift * cosf(poseTheta))) return false;
   if (!shiftSideways(shift)) { motionFault = true; return false; }
-  if (!checkedStraight(gap - GRIP_DEPTH_CM, outside)) return false;
+  if (!finalGripDrive(gap - GRIP_DEPTH_CM, outside)) return false;
   if (!setClawOpen(false)) return false;
   moveServo(SERVO_LIFT); delay(SERVO_SETTLE_MS);
   return true;
@@ -266,61 +268,59 @@ bool removeOneBlock() {
   return true;
 }
 
-/** Run M4 once from the physical starting corner. Return true on estimated completion.
- * A blocked center approach is handled by scanning at the safe stopping point.
+/** Run M4 from the starting corner. Search center first, then inset corners.
+ * Collect immediately on detection. Return home after an empty search; false
+ * reports faults, incomplete coverage, or fewer blocks than required.
  */
 bool runMilestone4() {
   stopDriving(); motionFault = false;
   if (!blockInside(START_X_CM, START_Y_CM) || !clawStateKnown || !prepareTagMode() ||
+      CORNER_INSET_CM < BODY_CLEARANCE_CM || CORNER_INSET_CM >= CENTER_CM ||
       EXPECTED_BLOCKS < 0 || EXPECTED_BLOCKS == 1 || EXPECTED_BLOCKS > 4) return false;
   resetOdometry();
   for (int id = 1; id <= TAG_COUNT; ++id) tagMap[id] = LearnedTag{};
   if (!setClawOpen(true)) return false;
   moveServo(SERVO_DOWN); delay(SERVO_SETTLE_MS);
+  const float lo = CORNER_INSET_CM, hi = FIELD_CM - lo;
+  // Visit the four corners in order; midpoint fallback helps with blocked views.
+  const float points[9][2] = {{CENTER_CM,CENTER_CM},{lo,lo},{hi,lo},{hi,hi},{lo,hi},
+    {CENTER_CM,lo},{hi,CENTER_CM},{CENTER_CM,hi},{lo,CENTER_CM}};
   int removed = 0;
-  for (int pass = 0; pass < 8; ++pass) {
-    int center = goInterior(CENTER_CM, CENTER_CM);
-    if (center < 0) return false;
-    if (center == 0) Serial.println(F("Center route blocked; scanning here first."));
-    if (!learnMap()) return false;
-    printMap();
-    if (nearestBlock()) {
-      if (removed >= 4) return false;
-      if (removeOneBlock()) { ++removed; continue; }
-      // Never retry after a grip or partial release. Inspect the physical block first.
+  // At most four collections plus a final empty search.
+  for (int pass = 0; pass < 5; ++pass) {
+    bool collected = false, incomplete = false, failedPickup = false;
+    for (int station = 0; station < 9; ++station) {
+      // Four corners plus center cover the nominal range; use edge midpoints
+      // only if a viewpoint was blocked or a pickup failed.
+      if (station >= 5 && !incomplete && !failedPickup &&
+          removed >= 2 && (EXPECTED_BLOCKS == 0 || removed == EXPECTED_BLOCKS)) break;
+      Serial.print(F("Search station ")); Serial.println(station + 1);
+      int reached = goInterior(points[station][0], points[station][1]);
+      if (reached < 0) return false;
+      if (reached == 0) {
+        incomplete = true;
+        Serial.println(F("Viewpoint blocked; scan from safe stopping point."));
+      }
+      if (!learnMap()) return false;
+      printMap();
+      if (!nearestBlock()) continue;
+      if (removed >= 4) { Serial.println(F("Unexpected fifth block; inspect field.")); return false; }
+      if (removeOneBlock()) { ++removed; collected = true; break; }
+      // Retry from another viewpoint only if the claw never closed.
       if (motionFault || !clawIsOpen || !mapReady) return false;
-      Serial.println(F("Direct pickup failed; trying one alternative viewpoint."));
-    } else {
-      Serial.println(F("No eligible block; checking from a nearby viewpoint."));
+      failedPickup = true;
+      Serial.println(F("Pickup not completed; try another viewpoint."));
     }
-    // A short verification move helps find cubes too close to the center camera.
-    // Remember any uncertain interior detection so a blind second view cannot erase it.
-    bool uncertain[TAG_COUNT + 1] = {};
-    for (int id = 1; id <= TAG_COUNT; ++id) {
-      uncertain[id] = tagMap[id].seen && !tagMap[id].removed &&
-                      !tagMap[id].confirmed && blockInside(tagMap[id].x, tagMap[id].y);
-    }
-    bool priorPickupFailed = nearestBlock() != 0;
-    if (!verificationView() || !learnMap()) return false;
-    printMap();
-    if (nearestBlock()) {
-      if (removed >= 4 || !removeOneBlock()) return false;
-      ++removed; continue;
-    }
-    for (int id = 1; id <= TAG_COUNT; ++id) {
-      if (uncertain[id] && !tagMap[id].seen) unresolvedTags = true;
-    }
-    if (unresolvedTags || center == 0 || priorPickupFailed) {
-      Serial.println(F("Search incomplete; inspect missed or blocked targets."));
-      return false;
-    }
-    // Return along the clear interior route, then restore initial heading.
+    if (collected) continue; // Restart at the center after each removal.
+    // A blocked view or failed pickup is not proof the playpen is empty.
     if (!returnHome()) return false;
     stopDriving(); printPose();
     Serial.print(F("Blocks removed: ")); Serial.println(removed);
     bool countOK = removed >= 2 && (EXPECTED_BLOCKS == 0 || removed == EXPECTED_BLOCKS);
-    if (!countOK) Serial.println(F("Count incomplete; inspect for missed blocks."));
-    return countOK && hypotf(poseX, poseY) <= 5.0f && fabsf(poseTheta) <= 5.0f * PI / 180.0f;
+    if (incomplete || failedPickup || !countOK)
+      Serial.println(F("Search incomplete; inspect playpen for missed blocks."));
+    return !incomplete && !failedPickup && countOK &&
+           hypotf(poseX, poseY) <= 5.0f && fabsf(poseTheta) <= 5.0f * PI / 180.0f;
   }
-  stopDriving(); Serial.println(F("Search incomplete; inspect field.")); return false;
+  stopDriving(); Serial.println(F("Search limit reached; inspect field.")); return false;
 }
