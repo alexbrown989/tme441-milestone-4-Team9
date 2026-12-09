@@ -63,7 +63,11 @@ void printPose();
 void testDrive(float distanceCm);
 void testTurn(float degrees);
 void printMenu();
-bool learnMap();
+bool learnMap(bool stopOnDetection = false);
+bool scanStation(bool stopOnDetection = false);
+TagPose blockTagPose(const HUSKYLENSResult &b);
+TagPose readBlockTag(int id);
+void diagnoseBlockTags();
 bool insideField(float x,float y);
 void fieldPosition(float &x,float &y);
 bool clearSegment(float ax,float ay,float bx,float by,int ignore);
@@ -74,6 +78,12 @@ void printMap();
 bool runMilestone4();
 bool removeOneBlock();
 bool prepareTagMode();
+// Search interruption and boundary guard are shared with the wheel-control loop.
+bool checkM4Motion();
+bool recoverInside();
+bool searchActive = false, guardField = false, recoveringField = false;
+int searchHitId = 0, searchStopReason = 0; // 1=tag, 2=boundary, 3=camera error.
+unsigned long lastSearchPoll = 0;
 void invalidateMap();
 float wrapAngle(float angle);
 struct RobotPose { float x, y, theta, s; };
@@ -118,8 +128,9 @@ void loop() {
   const char cmd = Serial.read();
   // Manual commands remain available after startup mission completes.
   switch (cmd) {
-    case 'L': Serial.println(learnMap() ? F("Learning complete.") : F("Learning stopped.")); break;
+    case 'L': Serial.println(learnMap(true) ? F("Search sweep complete.") : F("Search paused; use P or T.")); break;
     case 'P': printMap(); break;
+    case 'D': diagnoseBlockTags(); break;
     case 'T': Serial.println(removeOneBlock() ? F("Removal commands complete; inspect cube.") : F("Removal stopped.")); break;
     case 'M': Serial.println(runMilestone4() ? F("M4 commands complete; inspect result.") : F("M4 stopped.")); break;
     case 'B': invalidateMap(); if (prepareTagMode()) Serial.println(runMilestone2()); break;
@@ -172,7 +183,7 @@ void printMenu() {
   Serial.println(F("w: drive forward; d: drive backward; l/r: turn left/right"));
   Serial.println(F("p: print odometry; ?: menu"));
   Serial.println(AUTO_RUN_M4 ? F("Automatic M4 on boot/reset. Match physical claw to CLAW_STARTS_OPEN; clear floor.") : F("Manual mode. Match physical claw to CLAW_STARTS_OPEN; clear floor before M."));
-  Serial.println(F("L: learn map; P: print map; T: remove one mapped block; M: clear play pen."));
+  Serial.println(F("D: raw tag diagnostics; L: learn map; P: print map; T: remove one mapped block; M: clear play pen."));
   Serial.println(F("B: original M2 mission; k then 1/2/3: individual old tag tests; h: home."));
   Serial.println(F("Test actuators unloaded. Tests block; physical power cutoff is the emergency stop."));
 }

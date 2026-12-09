@@ -33,3 +33,49 @@ TagPose rangeAndHeadingToTag(int tagID) {
  * @return Estimated gap from robot front.
  */
 float distanceFromFront(TagPose tag) { return tag.range - CAMERA_TO_FRONT_CM; }
+
+/* M4 uses all visible tags in a single request and its own range scale. */
+/** Convert a camera block to a M4 measurement; input: detected block. */
+TagPose blockTagPose(const HUSKYLENSResult &b) {
+  TagPose t = {0, -1.0f, 0.0f, b.xCenter, b.height};
+  if (b.command != COMMAND_RETURN_BLOCK || b.height <= 0) return t;
+  t.status = 1;
+  t.range = M4_TAG_RANGE_SCALE / b.height;
+  t.heading = atan2f(CAMERA_CENTER_X - b.xCenter, CAMERA_FOCAL_PIXELS) * 180.0f / PI + CAMERA_YAW_OFFSET_DEG;
+  return t;
+}
+
+/** Read the chosen M4 ID from all visible detections; return found/absent/error. */
+TagPose readBlockTag(int id) {
+  TagPose best = {0, -1.0f, 0.0f, 0, 0};
+  if (!cameraReady || !tagMode || !cam.requestBlocks()) {
+    best.status = -2; return best;
+  }
+  while (cam.available()) {
+    HUSKYLENSResult b = cam.read();
+    if (b.ID != id) continue;
+    TagPose t = blockTagPose(b);
+    if (t.status == 1 && t.height > best.height) best = t;
+  }
+  return best;
+}
+
+/** Print all raw IDs and range estimates while stopped. No driving. */
+void diagnoseBlockTags() {
+  if (!prepareTagMode() || !cam.requestBlocks()) {
+    Serial.println(F("Camera request failed; check UART.")); return;
+  }
+  int count = 0;
+  while (cam.available()) {
+    HUSKYLENSResult b = cam.read();
+    TagPose t = blockTagPose(b);
+    if (t.status != 1) continue;
+    ++count;
+    Serial.print(F("ID=")); Serial.print(b.ID);
+    Serial.print(F(" height_px=")); Serial.print(b.height);
+    Serial.print(F(" heading_deg=")); Serial.print(t.heading, 1);
+    Serial.print(F(" estimated_cm=")); Serial.println(t.range, 1);
+  }
+  if (!count) Serial.println(F("No tag blocks received from camera."));
+  printSonarReading();
+}

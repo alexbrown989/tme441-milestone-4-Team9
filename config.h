@@ -70,8 +70,16 @@ const float FIELD_CM = 150.0f; // Square playpen side length.
 const float START_X_CM = 30.0f, START_Y_CM = 30.0f; // EXAMPLE, measure both.
 const float BODY_CLEARANCE_CM = 28.0f; // Prior example only; measure actual swept radius, including held cube.
 const float SCAN_INSET_CM = 30.0f; // Scan grid inset, must exceed BODY_CLEARANCE_CM.
-const int SCAN_ROWS = 3; // 3 x 3 stations, full 360 sweep at each.
-const float MAP_SCAN_ANGLE_DEG = 30.0f; // 12 headings; reduce to 15 if misses tags.
+const int SCAN_ROWS = 3; // 3 x 3 stations, interruptible 360 sweep at each.
+const float MAP_SCAN_ANGLE_DEG = 15.0f; // Search sweep angle; camera also polls during each turn.
+// M4 tags are smaller than M2 wall tags. Start with a 6 cm printed tag estimate.
+// If needed, measure tag pixel height at a known gap and set scale = cm * pixels.
+const float M4_TAG_RANGE_SCALE = 1800.0f;
+const unsigned long SEARCH_POLL_MS = 140; // Camera checks during forward motion and turns.
+const float MAX_RECOVERY_OUTSIDE_CM = 5.0f; // Small estimated overshoot only.
+const float SEARCH_RECOVERY_PAD_CM = 3.0f; // Extra inset when recovering from drift.
+const int MAX_SEARCH_PASSES = 8; // Bound retries if a block cannot be reached.
+const float MAP_EDGE_TOL_CM = 25.0f; // Camera estimates near an edge are provisional.
 const float MAP_MAX_RANGE_CM = 155.0f; // Reject distant tag estimates.
 const float BLOCK_WIDTH_CM = 7.62f; // Verify M4 cube size.
 // Camera and sonar are stacked vertically, so use the same top-view position.

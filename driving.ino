@@ -50,6 +50,8 @@ bool moveWheels(float leftCm, float rightCm) {
   // Repeatedly measure progress, update odometry and request wheel speeds.
   while (!doneL || !doneR) {
     updateOdometry();
+    // M4 can interrupt either a drive or a turn; legacy motion is unchanged.
+    if (!checkM4Motion()) { stopDriving(); return false; }
     const unsigned long now = millis();
     const long progressL = dirL * (enc_l.read() - startL);
     const long progressR = dirR * (enc_r.read() - startR);
@@ -74,7 +76,8 @@ bool moveWheels(float leftCm, float rightCm) {
     delay(PID_INT);
   }
   stopDriving(); delay(200); updateOdometry(); resetPID();
-  return true;
+  // Check the final pose too, including motion while braking.
+  return checkM4Motion();
 }
 
 /** Drive both wheels the same distance.
