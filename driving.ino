@@ -50,8 +50,6 @@ bool moveWheels(float leftCm, float rightCm) {
   // Repeatedly measure progress, update odometry and request wheel speeds.
   while (!doneL || !doneR) {
     updateOdometry();
-    // M4 can interrupt either a drive or a turn; legacy motion is unchanged.
-    if (!checkM4Motion()) { stopDriving(); return false; }
     const unsigned long now = millis();
     const long progressL = dirL * (enc_l.read() - startL);
     const long progressR = dirR * (enc_r.read() - startR);
@@ -64,7 +62,12 @@ bool moveWheels(float leftCm, float rightCm) {
     if (now - start >= MOVEMENT_TIMEOUT_MS ||
         (!doneL && now - progressTimeL >= NO_PROGRESS_TIMEOUT_MS) ||
         (!doneR && now - progressTimeR >= NO_PROGRESS_TIMEOUT_MS)) {
-      stopDriving(); Serial.println(F("ERROR: wheel timeout or encoder stall.")); return false;
+      stopDriving();
+      Serial.print(F("Drive stopped. L ticks=")); Serial.print(progressL);
+      Serial.print(F("/")); Serial.print(targetL);
+      Serial.print(F(" R ticks=")); Serial.print(progressR);
+      Serial.print(F("/")); Serial.println(targetR);
+      return false;
     }
     // Ramp speed up, then reduce it as each wheel approaches its target.
     accel = min(accel + ACCEL_STEP_TICKS, driveSpeedLimit);
@@ -76,8 +79,7 @@ bool moveWheels(float leftCm, float rightCm) {
     delay(PID_INT);
   }
   stopDriving(); delay(200); updateOdometry(); resetPID();
-  // Check the final pose too, including motion while braking.
-  return checkM4Motion();
+  return true;
 }
 
 /** Drive both wheels the same distance.
@@ -93,4 +95,23 @@ bool driveDistance(float distanceCm) { return moveWheels(distanceCm, distanceCm)
 bool rotateCCW(float angleDegrees) {
   const float arc = PI * TRACK_WIDTH_CM * angleDegrees / 360.0f;
   return moveWheels(-arc, arc);
+}
+
+/** Print signed encoder counts without moving the robot. */
+void printEncoders() {
+  Serial.print(F("Left ticks=")); Serial.print(enc_l.read());
+  Serial.print(F(" Right ticks=")); Serial.println(enc_r.read());
+}
+
+/** Test both drive motors at fixed PWM, wheels lifted. Reports encoder deltas. */
+void testEncoders() {
+  stopDriving();
+  long l = enc_l.read(), r = enc_r.read();
+  motorOn(LMOTOR, ENCODER_TEST_PWM);
+  motorOn(RMOTOR, ENCODER_TEST_PWM);
+  delay(ENCODER_TEST_MS);
+  stopDriving(); delay(200); updateOdometry(); resetPID();
+  Serial.print(F("PWM test delta L=")); Serial.print(enc_l.read() - l);
+  Serial.print(F(" R=")); Serial.println(enc_r.read() - r);
+  invalidateMap();
 }

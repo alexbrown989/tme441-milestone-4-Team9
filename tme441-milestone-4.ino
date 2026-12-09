@@ -63,28 +63,25 @@ void printPose();
 void testDrive(float distanceCm);
 void testTurn(float degrees);
 void printMenu();
-bool learnMap(bool stopOnDetection = false);
-bool scanStation(bool stopOnDetection = false);
+bool learnMap();
 TagPose blockTagPose(const HUSKYLENSResult &b);
 TagPose readBlockTag(int id);
 void diagnoseBlockTags();
-bool insideField(float x,float y);
-void fieldPosition(float &x,float &y);
-bool clearSegment(float ax,float ay,float bx,float by,int ignore);
-bool faceHeading(float heading);
-bool routeInside(float x,float y,int ignore);
-int remainingBlocks();
-void printMap();
-bool runMilestone4();
-bool removeOneBlock();
 bool prepareTagMode();
-// Search interruption and boundary guard are shared with the wheel-control loop.
-bool checkM4Motion();
-bool recoverInside();
-bool searchActive = false, guardField = false, recoveringField = false;
-int searchHitId = 0, searchStopReason = 0; // 1=tag, 2=boundary, 3=camera error.
-unsigned long lastSearchPoll = 0;
 void invalidateMap();
+void printMap();
+bool goCenter();
+void fieldPosition(float &x, float &y);
+bool insideField(float x, float y);
+bool blockInside(float x, float y);
+bool faceHeading(float heading);
+bool faceBlock(int id, TagPose &tag);
+void sonarBlockPosition(float gap, float &x, float &y);
+int nearestBlock();
+bool removeOneBlock();
+bool runMilestone4();
+void printEncoders();
+void testEncoders();
 float wrapAngle(float angle);
 struct RobotPose { float x, y, theta, s; };
 RobotPose robot_pose = {0,0,0,0};
@@ -128,7 +125,10 @@ void loop() {
   const char cmd = Serial.read();
   // Manual commands remain available after startup mission completes.
   switch (cmd) {
-    case 'L': Serial.println(learnMap(true) ? F("Search sweep complete.") : F("Search paused; use P or T.")); break;
+    case 'C': Serial.println(goCenter() ? F("Center reached.") : F("Center blocked or drive failed.")); break;
+    case 'L': Serial.println(learnMap() ? F("Scan complete; P shows map.") : F("Scan stopped.")); break;
+    case 'E': printEncoders(); break;
+    case 'J': testEncoders(); break;
     case 'P': printMap(); break;
     case 'D': diagnoseBlockTags(); break;
     case 'T': Serial.println(removeOneBlock() ? F("Removal commands complete; inspect cube.") : F("Removal stopped.")); break;
@@ -155,14 +155,14 @@ void loop() {
       if (!ENABLE_LEGACY_MOTION) {
         Serial.println(F("M2 motion disabled. See config.h.")); break;
       }
-      if (cmd == 'h') Serial.println(returnHome() ? F("Home complete.") : F("Home failed."));
+      if (cmd == 'h') { invalidateMap(); Serial.println(returnHome() ? F("Home complete.") : F("Home failed.")); }
       else if (!cameraReady || !tagMode) Serial.println(F("Select tag mode with k first."));
-      else Serial.println(driveToTag(cmd - '0'));
+      else { invalidateMap(); Serial.println(driveToTag(cmd - '0')); }
       stopDriving(); break;
-    case 'w': testDrive(DRIVE_TEST_CM); break;
-    case 'd': testDrive(-DRIVE_TEST_CM); break;
-    case 'l': testTurn(TURN_TEST_DEG); break;
-    case 'r': testTurn(-TURN_TEST_DEG); break;
+    case 'w': invalidateMap(); testDrive(DRIVE_TEST_CM); break;
+    case 'd': invalidateMap(); testDrive(-DRIVE_TEST_CM); break;
+    case 'l': invalidateMap(); testTurn(TURN_TEST_DEG); break;
+    case 'r': invalidateMap(); testTurn(-TURN_TEST_DEG); break;
     case 'p': printPose(); break;
     case '?': printMenu(); break;
     case '\r': case '\n': break;
@@ -183,7 +183,7 @@ void printMenu() {
   Serial.println(F("w: drive forward; d: drive backward; l/r: turn left/right"));
   Serial.println(F("p: print odometry; ?: menu"));
   Serial.println(AUTO_RUN_M4 ? F("Automatic M4 on boot/reset. Match physical claw to CLAW_STARTS_OPEN; clear floor.") : F("Manual mode. Match physical claw to CLAW_STARTS_OPEN; clear floor before M."));
-  Serial.println(F("D: raw tag diagnostics; L: learn map; P: print map; T: remove one mapped block; M: clear play pen."));
-  Serial.println(F("B: original M2 mission; k then 1/2/3: individual old tag tests; h: home."));
+  Serial.println(F("E: encoder counts; J: PWM test (wheels lifted); C: go center."));
+  Serial.println(F("D: tags/sonar; L: scan; P: map; T: remove nearest; M: full M4.\nB: original M2 mission; k then 1/2/3: individual old tag tests; h: home."));
   Serial.println(F("Test actuators unloaded. Tests block; physical power cutoff is the emergency stop."));
 }

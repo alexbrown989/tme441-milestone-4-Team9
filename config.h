@@ -59,46 +59,34 @@ const int VERIFY_TAG_ID = 1;
 const float ACTUAL_DISTANCE_CM = -1.0f; // Optional ruler reference; negative disables.
 const float ACTUAL_ANGLE_DEG = 999.0f;  // Optional angle reference; 999 disables.
 
-// 6. MILESTONE 4: PLAY PEN (all distances cm, angles degrees).
-const bool AUTO_RUN_M4 = false; // true starts mission once after reset; test manually first.
-const unsigned long START_DELAY_MS = 3000; // Startup wait in milliseconds.
-const int TAG_COUNT = 12; // Possible IDs, NOT the number of blocks present.
-const int EXPECTED_BLOCKS = 0; // 0 = unknown (2-4); optional known count 2-4.
-const float FIELD_CM = 150.0f; // Square playpen side length.
-// Field frame: +X along initial heading, +Y left. Origin is the starting corner.
-// Measure actual axle midpoint position inside corner; odometry still starts at zero.
-const float START_X_CM = 30.0f, START_Y_CM = 30.0f; // EXAMPLE, measure both.
-const float BODY_CLEARANCE_CM = 28.0f; // Prior example only; measure actual swept radius, including held cube.
-const float SCAN_INSET_CM = 30.0f; // Scan grid inset, must exceed BODY_CLEARANCE_CM.
-const int SCAN_ROWS = 3; // 3 x 3 stations, interruptible 360 sweep at each.
-const float MAP_SCAN_ANGLE_DEG = 15.0f; // Search sweep angle; camera also polls during each turn.
-// M4 tags are smaller than M2 wall tags. Start with a 6 cm printed tag estimate.
-// If needed, measure tag pixel height at a known gap and set scale = cm * pixels.
-const float M4_TAG_RANGE_SCALE = 1800.0f;
-const unsigned long SEARCH_POLL_MS = 140; // Camera checks during forward motion and turns.
-const float MAX_RECOVERY_OUTSIDE_CM = 5.0f; // Small estimated overshoot only.
-const float SEARCH_RECOVERY_PAD_CM = 3.0f; // Extra inset when recovering from drift.
-const int MAX_SEARCH_PASSES = 8; // Bound retries if a block cannot be reached.
-const float MAP_EDGE_TOL_CM = 25.0f; // Camera estimates near an edge are provisional.
-const float MAP_MAX_RANGE_CM = 155.0f; // Reject distant tag estimates.
-const float BLOCK_WIDTH_CM = 7.62f; // Verify M4 cube size.
-// Camera and sonar are stacked vertically, so use the same top-view position.
-// Estimated, not measured: 8 cm forward of axle midpoint, centered left/right.
-// Change these two values if the sensor mounting position is measured later.
-const float SENSOR_FORWARD_CM = 8.0f;
+// 6. MILESTONE 4: CENTER SEARCH (cm and degrees).
+const bool AUTO_RUN_M4 = false; // Enable after testing on the floor.
+const unsigned long START_DELAY_MS = 3000;
+const int TAG_COUNT = 12;
+const int EXPECTED_BLOCKS = 0; // 0 = unknown; otherwise 2, 3 or 4.
+const float FIELD_CM = 150.0f;
+const float CENTER_CM = FIELD_CM / 2.0f;
+// Measure axle midpoint from each field edge at the starting corner.
+// Initial heading must point along +X, with +Y on the robot's left.
+const float START_X_CM = 30.0f, START_Y_CM = 30.0f;
+const float BODY_CLEARANCE_CM = 28.0f; // Estimated swept radius; measure.
+const float MAX_INSET_ERROR_CM = 5.0f; // Small odometry overshoot only.
+const float SCAN_ANGLE_DEG = 15.0f; // Turn, stop, settle, read all IDs.
+const unsigned long SCAN_SETTLE_MS = 250;
+const float VERIFY_OFFSET_CM = 25.0f;
+const float M4_TAG_RANGE_SCALE = 1800.0f; // Estimate; D helps check against sonar.
+const float BLOCK_WIDTH_CM = 7.62f; // Confirm cube width.
+const float SENSOR_FORWARD_CM = 8.0f; // Estimate; camera above sonar.
 const float SENSOR_LEFT_CM = 0.0f;
-const float CAMERA_FORWARD_CM = SENSOR_FORWARD_CM; // Axle midpoint to lens.
+const float CAMERA_FORWARD_CM = SENSOR_FORWARD_CM;
 const float CAMERA_LEFT_CM = SENSOR_LEFT_CM;
-const float SONAR_FORWARD_CM = SENSOR_FORWARD_CM; // Axle midpoint to sonar face.
+const float SONAR_FORWARD_CM = SENSOR_FORWARD_CM;
 const float SONAR_LEFT_CM = SENSOR_LEFT_CM;
-const float TAG_SONAR_MATCH_CM = 12.0f; // Reject echo inconsistent with camera depth.
-const float MAP_DRIVE_STEP_CM = 25.0f; // Normal speed with stationary safety checks.
-const float DROP_OUTSIDE_CM = 14.0f; // Cube center beyond edge; allows room to tip.
-const float FLIP_RETREAT_CM = 15.0f; // Back off after each gravity release.
-// Estimated axle-to-cube-center reach; the pivot may shorten it when raised.
+const float DROP_OUTSIDE_CM = 14.0f;
+const float FLIP_RETREAT_CM = 15.0f;
 const float LIFTED_CUBE_REACH_CM = SONAR_FORWARD_CM + GRIP_DEPTH_CM + BLOCK_WIDTH_CM/2;
-const float SECOND_FLIP_FORWARD_CM = 10.0f; // Forward carry on second tip; keep outside clear.
-const int FLIPS_REQUIRED = 2; // Two physically validated same-axis quarter turns = 180 deg.
-// Selected boundary: heading (rad), target center (cm), and edge index.
-struct ExitPlan {float heading; float x,y; int side;};
+const float SECOND_FLIP_FORWARD_CM = 10.0f;
+const int ENCODER_TEST_PWM = 110; // Wheels off the ground only.
+const unsigned long ENCODER_TEST_MS = 500;
+struct ExitPlan { float heading; float x, y; int side; };
 #endif
