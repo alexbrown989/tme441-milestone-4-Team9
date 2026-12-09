@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🤖 TME 441 Milestone 4: Tidy the Play Pen
+# TME 441 Milestone 4: Tidy the Play Pen
 ### AC-Team 9: Alex Brown, Danielle Platt, Nathan Huynh
 
 ![Board](https://img.shields.io/badge/Board-Arduino%20Mega%202560-00979D?logo=arduino&logoColor=white)
@@ -10,7 +10,7 @@
 
 </div>
 
-## 📌 Overview
+## Overview
 
 The robot clears 2 to 4 AprilTag blocks from a 150 × 150 cm play pen. It finds each block, carries it out, flips it upside down, and finishes at its home position and heading.
 
@@ -24,7 +24,7 @@ We implemented **both extra labor options**:
 
 **Coordinate frame:** the origin is the home corner, +x is the home heading, and +y is to the left.
 
-## 🧭 Mission Flow
+## Mission Flow
 
 ```mermaid
 flowchart TD
@@ -52,7 +52,7 @@ The scan stops at the first camera view that contains an eligible block, and the
 
 Both modes share `runMissionCore()`. The only difference is how the robot learns where it is.
 
-## 🦾 Block Acquisition
+## Block Acquisition
 
 1. Turn until the tag is within ±5° of center.
 2. Drive to the 30 cm staging distance.
@@ -67,7 +67,7 @@ The camera identifies the block and its bearing. The sonar refines the distance 
 | Missing or disagrees | Camera, read twice | ±1.5 cm |
 | Much closer than camera | Stop: another block may be in the way | n/a |
 
-## 🔄 Block Inversion
+## Block Inversion
 
 Each lift, together with a short assisted movement, is designed to produce a **90°** rotation. Two cycles give **180°**.
 
@@ -88,7 +88,7 @@ Each lift, together with a short assisted movement, is designed to produce a **9
 
 Reversing the measured travel, rather than a fixed distance, reduces accumulated displacement error before the block is released.
 
-## ⭐ Extra Labor Option 1: Organized Return
+## Extra Labor Option 1: Organized Return
 
 Blocks go into the required return zone, bounded by **x = 50 to 100 cm** and **y = −25 to 0 cm** (50 × 25 cm, just outside the y = 0 edge). It is divided into four slots centered at x = 56, 69, 81 and 94 cm.
 
@@ -110,7 +110,7 @@ Blocks go into the required return zone, bounded by **x = 50 to 100 cm** and **y
 
 Set `USE_RETURN_ZONE = false` for the base nearest-edge removal.
 
-## 📍 Extra Labor Option 2: Localization
+## Extra Labor Option 2: Localization
 
 The robot starts at a random position and heading with at least 28 cm of turning clearance from every edge. The three large Milestone 2 tags at the corners are the landmarks.
 
@@ -140,7 +140,7 @@ Using three landmarks reduces sensitivity to any single measurement error. The r
 
 In this mode, IDs 1 to 3 are treated as walls and are never picked up.
 
-## 📐 Calibration
+## Calibration
 
 Camera distance follows **d = K / h**, where h is the tag height in pixels.
 
@@ -206,7 +206,7 @@ These targets are reference values for troubleshooting commanded moves. At the 1
 | Grip distance | 18 cm |
 | Claw offset from sensors | 5.5 cm |
 
-## 🔌 Hardware and Wiring (Mega 2560)
+## Hardware and Wiring (Mega 2560)
 
 | Device | Pins |
 |---|---|
@@ -217,24 +217,23 @@ These targets are reference values for troubleshooting commanded moves. At the 1
 | Right motor / encoder | DIR `D8` `D7`, PWM `D9` / `D18` `D2` |
 | Left motor / encoder | DIR `D11` `D12`, PWM `D10` / `D3` `D19` |
 
-## 📁 Software Architecture
+## Software Architecture
 
 | File | Purpose |
 |---|---|
 | `tme441-milestone-4.ino` | Main sketch, setup, serial menu |
 | `config.h` | All tunable values |
-| `playpen.ino` ⭐ | Mission, pickup, flip assist, delivery, route planning |
-| `localization.ino` ⭐ | Option 2 wall-tag localization |
-| `learning.ino` ⭐ | Scanning and block positions |
+| `playpen.ino` | **New.** Mission, pickup, flip assist, delivery, route planning |
+| `localization.ino` | **New.** Option 2 wall-tag localization |
+| `learning.ino` | **New.** Scanning and block positions |
 | `camera.ino` / `sensors.ino` | Tag distance and bearing, sonar |
 | `driving.ino` / `motor_control.h` | PID speed control, straight moves and turns |
 | `odometry.ino` | Dead reckoning, return home |
 | `mission.ino` / `manipulation.ino` | Milestone 3 approach, claw and servo |
 | `navigation.ino` / `verification.ino` | Milestone 2 tools kept for testing |
 
-⭐ = new for Milestone 4
 
-## 🚀 Running the Robot
+## Running the Robot
 
 1. Install libraries: `Encoder`, `Servo`, `Stepper`, `HUSKYLENS`.
 2. Teach the HuskyLens tags 1 to 12 in order (Tag Recognition mode).
@@ -260,7 +259,7 @@ These targets are reference values for troubleshooting commanded moves. At the 1
 | `USE_RETURN_ZONE = false` | Nearest-edge removal instead of Option 1 |
 | `EXPECTED_BLOCKS` | 0 = unknown, otherwise 2 to 4 |
 
-## 🧱 Development Challenges
+## Development Challenges
 
 Milestone 4 combined the navigation, feedback control, dead reckoning, and mechanical manipulation developed throughout the previous three milestones. Although these systems worked independently, integrating them into a fully autonomous robot introduced several challenges.
 
@@ -294,14 +293,14 @@ The Milestone 3 claw and lift were kept to minimize redesign. In early delivery 
 
 Rather than replacing previously successful subsystems, we concentrated on finding the source of each problem and making targeted changes.
 
-## 🧪 Verification and Validation
+## Verification and Validation
 
 ### Physical verification (Milestone 4)
 
 | Component | Method | Result |
 |---|---|---|
 | Block-tag recognition | Presented trained tags to the HuskyLens | Trained block IDs recognized |
-| Camera distance and range | Tape-measured distances vs. pixel heights | See [Calibration](#-calibration) |
+| Camera distance and range | Tape-measured distances vs. pixel heights | See [Calibration](#calibration) |
 | Center navigation | Observed travel from home to center | Home offset revised (see Calibration) |
 | Claw alignment | Measured sensor-to-claw lateral offset | About 5.5 cm |
 | Grip and stepper | Tested engagement distance, travel and speed | 18 cm, 4000 steps, 15 RPM |
@@ -370,7 +369,7 @@ The code checks these tolerances before continuing. They are programmed limits, 
 | Option 1 | Check every block lies fully inside the return rectangle |
 | Option 2 | Compare the computed start pose to a measured position and heading |
 
-## ⚠️ Known Limitations
+## Known Limitations
 
 - The far corners of the pen are beyond block-tag range from either scan position.
 - In localization mode, blocks must use IDs 4 to 12; IDs 1 to 3 are reserved for the walls.
@@ -379,7 +378,7 @@ The code checks these tolerances before continuing. They are programmed limits, 
 - All faces of a block share one tag, so the robot can't sense which side is up.
 - Heading error accumulates between camera fixes (about 10° observed in Milestone 2 trials).
 
-## 🏁 Conclusion
+## Conclusion
 
 Milestone 4 brought together the feedback control, computer vision, dead reckoning, and mechanical manipulation developed throughout the course. Our final solution prioritizes simplicity and reliability by reusing previously tested subsystems while adding autonomous block acquisition, organized delivery, and landmark-based localization.
 
