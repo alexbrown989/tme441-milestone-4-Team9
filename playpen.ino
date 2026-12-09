@@ -435,6 +435,10 @@ bool organizedDelivery(int id) {
   float correction=atan2f(lateral,travel);
   if(fabsf(correction)>25.0f*PI/180.0f) return false;
   if(!faceHeading(-PI/2+correction)||!checkedStraight(hypotf(travel,lateral),true)||!faceHeading(-PI/2)) return false;
+
+// Compensate for outward movement during the final flip.
+  if (!checkedStraight(-10.0f, true)) return false;
+
   dropPosition(dx,dy);
   if(!cubeInReturnZone(dx,dy)||fabsf(dx-sx)>RETURN_X_TOL_CM) return false;
   // Check the modeled footprint against previously delivered cubes.
