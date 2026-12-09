@@ -62,7 +62,11 @@ bool checkedStraight(float cm, bool outside) {
  */
 int goInterior(float x, float y) {
   float ax, ay; fieldPosition(ax, ay);
-  if (!insideField(x, y) || !recoverClearance()) return -1;
+  // Only the configured launch corner may start outside the swept-radius inset.
+  // The axle must still be in the actual field; all later search moves use the inset.
+  bool launch = hypotf(ax - START_X_CM, ay - START_Y_CM) <= 2.0f &&
+                blockInside(ax, ay) && !insideField(ax, ay);
+  if (!insideField(x, y) || (!launch && !recoverClearance())) return -1;
   fieldPosition(ax, ay);
   float distance = hypotf(x - ax, y - ay);
   Serial.print(F("Waypoint X=")); Serial.print(x, 1);
@@ -75,7 +79,15 @@ int goInterior(float x, float y) {
   // If a block lies on the direct route, stop at M3 staging distance and scan there.
   bool blocked = gap >= 0 && gap < distance + STAGING_DEPTH_CM;
   if (blocked) distance = max(0.0f, gap - STAGING_DEPTH_CM);
-  if (distance > 0.5f && !checkedStraight(distance, false)) return -1;
+  if (launch) {
+    // Allow the one inward leg, not arbitrary motion outside the inset.
+    float nx = ax + distance * cosf(poseTheta), ny = ay + distance * sinf(poseTheta);
+    if (!insideField(nx, ny)) {
+      Serial.println(F("Launch blocked before safe turning clearance; reposition robot/block."));
+      return -1;
+    }
+    if (!driveDistance(distance)) { motionFault = true; return -1; }
+  } else if (distance > 0.5f && !checkedStraight(distance, false)) return -1;
   fieldPosition(ax, ay);
   return !blocked && hypotf(x - ax, y - ay) <= 3.0f ? 1 : 0;
 }
@@ -110,28 +122,66 @@ bool gripBlock(int id, bool outside) {
   moveServo(SERVO_DOWN); delay(SERVO_SETTLE_MS);
   TagPose tag;
   float gap = -1, previousError = 1e6f;
-  for (int i = 0; i < 10; ++i) {
-    if (!faceBlock(id, tag)) return false;
-    gap = readSonarCm();
-    if (gap < 0) { Serial.println(F("Pickup: no valid sonar echo.")); return false; }
-    if (gap + max(12.0f, 0.5f * tag.range) < tag.range) {
-      Serial.println(F("Pickup: nearer obstacle may block the tag.")); return false;
+  bool staged = false;
+  for (int i = 0; i < 16; ++i) {
+    // A close tag can disappear when the camera swings during centering.
+    // Back straight away first, if the estimated field clearance allows it.
+    TagPose near = readBlockTag(id);
+    if (near.status == -2) { motionFault = true; return false; }
+    if (near.status == 1 && near.range < 20.0f) {
+      if (!checkedStraight(-min(15.0f, STAGING_DEPTH_CM - near.range), outside)) return false;
+      delay(SCAN_SETTLE_MS);
     }
-    float bx, by; sonarBlockPosition(gap, bx, by);
+    if (!faceBlock(id, tag)) { Serial.println(F("Pickup: lost tag or alignment failed.")); return false; }
+    float bx, by; cameraBlockPosition(tag, bx, by);
     if (!outside && !blockInside(bx, by)) {
-      Serial.println(F("Pickup: target outside playpen.")); return false;
+      Serial.println(F("Pickup: camera places target outside playpen; check scale.")); return false;
+    }
+    float echo = readSonarCm();
+    // A substantially nearer echo may be a different block. Do not drive through it.
+    if (echo >= 0 && echo + max(12.0f, 0.35f * tag.range) < tag.range) {
+      Serial.println(F("Pickup: nearer echo/scale mismatch; check calibration.")); return false;
+    }
+    bool useSonar = echo >= 0 && fabsf(echo - tag.range) <= max(8.0f, 0.25f * tag.range) &&
+                    (tag.range <= SONAR_HANDOFF_CM || echo <= SONAR_HANDOFF_CM);
+    gap = useSonar ? echo : tag.range;
+    if (useSonar) {
+      // Keep the camera's lateral bearing while refining the forward depth.
+      TagPose refined = tag; refined.range = gap; cameraBlockPosition(refined, bx, by);
+    }
+    if (!outside && !blockInside(bx, by)) {
+      Serial.println(F("Pickup: refined target outside playpen.")); return false;
     }
     tagMap[id].x = bx; tagMap[id].y = by;
+    Serial.print(useSonar ? F("Pickup SONAR cm=") : F("Pickup CAMERA cm="));
+    Serial.println(gap, 1);
     float error = gap - STAGING_DEPTH_CM;
-    if (fabsf(error) <= STAGING_TOL_CM) break;
-    if (fabsf(error) >= previousError - 0.25f) return false;
+    if (fabsf(error) <= (useSonar ? STAGING_TOL_CM : CAMERA_STAGING_TOL_CM)) {
+      if (!useSonar && !ALLOW_CAMERA_FINAL) {
+        Serial.println(F("Final echo missing; camera fallback disabled.")); return false;
+      }
+      if (!useSonar) {
+        // Require a second stable view before committing to camera-only final travel.
+        delay(SCAN_SETTLE_MS);
+        TagPose confirm = readBlockTag(id);
+        if (confirm.status != 1 || fabsf(confirm.range - gap) > 3.0f ||
+            fabsf(confirm.heading) > ALIGN_TOL_DEG) return false;
+        tag = confirm; gap = (gap + confirm.range) / 2.0f;
+      }
+      staged = true; break;
+    }
+    if (fabsf(error) >= previousError - 0.25f) {
+      Serial.println(F("Pickup: range not improving.")); return false;
+    }
     previousError = fabsf(error);
-    if (!checkedStraight(constrain(error, -MAX_APPROACH_STEP_CM, MAX_APPROACH_STEP_CM), outside)) return false;
+    // Camera approaches in short steps; keep the original M3 staging geometry.
+    float limit = useSonar ? MAX_APPROACH_STEP_CM : CAMERA_APPROACH_STEP_CM;
+    if (!checkedStraight(constrain(error, -limit, limit), outside)) return false;
   }
-  if (gap < 0 || fabsf(gap - STAGING_DEPTH_CM) > STAGING_TOL_CM) return false;
-  // Same lateral alignment that worked in Milestone 3.
+  if (!staged) return false;
+  // Correct residual image bearing as well as the measured 5.5 cm claw offset.
   float x, y; fieldPosition(x, y);
-  float shift = -CLAW_LEFT_OFFSET_CM;
+  float shift = gap * tanf(tag.heading * PI / 180.0f) - CLAW_LEFT_OFFSET_CM;
   if (!outside && !insideField(x - shift * sinf(poseTheta), y + shift * cosf(poseTheta))) return false;
   if (!shiftSideways(shift)) { motionFault = true; return false; }
   if (!checkedStraight(gap - GRIP_DEPTH_CM, outside)) return false;
@@ -187,13 +237,16 @@ bool retreatInside() {
   return false;
 }
 
-/** Remove the nearest confirmed block. Return false on any incomplete operation. */
+/** Remove the nearest eligible block. Return false on any incomplete operation. */
 bool removeOneBlock() {
   if (!mapReady || !clawStateKnown || !clawIsOpen) return false;
   int id = nearestBlock();
   if (!id) return false;
   Serial.print(F("Collecting nearest ID ")); Serial.println(id);
-  if (!faceHeading(tagMap[id].bearing)) return false;
+  // The scan stopped with this ID in view. Do not turn away unnecessarily.
+  TagPose initial = readBlockTag(id);
+  if (initial.status == -2) { motionFault = true; return false; }
+  if (initial.status != 1 && !faceHeading(tagMap[id].bearing)) return false;
   delay(SCAN_SETTLE_MS);
   if (!gripBlock(id, false)) { Serial.println(F("Pickup failed; inspect staging/echo.")); return false; }
   // From here a failure may have left a held or partly flipped cube.
@@ -218,7 +271,7 @@ bool removeOneBlock() {
  */
 bool runMilestone4() {
   stopDriving(); motionFault = false;
-  if (!insideField(START_X_CM, START_Y_CM) || !clawStateKnown || !prepareTagMode() ||
+  if (!blockInside(START_X_CM, START_Y_CM) || !clawStateKnown || !prepareTagMode() ||
       EXPECTED_BLOCKS < 0 || EXPECTED_BLOCKS == 1 || EXPECTED_BLOCKS > 4) return false;
   resetOdometry();
   for (int id = 1; id <= TAG_COUNT; ++id) tagMap[id] = LearnedTag{};
@@ -262,7 +315,7 @@ bool runMilestone4() {
       return false;
     }
     // Return along the clear interior route, then restore initial heading.
-    if (goInterior(START_X_CM, START_Y_CM) != 1 || !faceHeading(0)) return false;
+    if (!returnHome()) return false;
     stopDriving(); printPose();
     Serial.print(F("Blocks removed: ")); Serial.println(removed);
     bool countOK = removed >= 2 && (EXPECTED_BLOCKS == 0 || removed == EXPECTED_BLOCKS);

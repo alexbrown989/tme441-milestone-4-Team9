@@ -45,8 +45,8 @@ bool faceBlock(int id, TagPose &tag) {
     tag = readBlockTag(id);
     if (tag.status == -2) { motionFault = true; return false; }
     if (tag.status != 1) return false;
-    if (fabsf(tag.heading) <= 3.0f) return true;
-    if (!faceHeading(poseTheta + constrain(tag.heading, -15.0f, 15.0f) * PI / 180.0f)) return false;
+    if (fabsf(tag.heading) <= ALIGN_TOL_DEG) return true;
+    if (!faceHeading(poseTheta + constrain(tag.heading, -20.0f, 20.0f) * PI / 180.0f)) return false;
     delay(SCAN_SETTLE_MS);
   }
   return false;
@@ -60,7 +60,20 @@ void sonarBlockPosition(float gap, float &x, float &y) {
   y += f * sinf(poseTheta) + SONAR_LEFT_CM * cosf(poseTheta);
 }
 
-/** Read all visible IDs while stopped. Save each ID's most centered view. */
+/** Project camera depth and bearing into field coordinates (cm).
+ * tag is a camera measurement; x/y receive the estimated cube center.
+ */
+void cameraBlockPosition(const TagPose &tag, float &x, float &y) {
+  fieldPosition(x, y);
+  float f = CAMERA_FORWARD_CM + tag.range + BLOCK_WIDTH_CM / 2.0f;
+  float l = CAMERA_LEFT_CM + tag.range * tanf(tag.heading * PI / 180.0f);
+  x += f * cosf(poseTheta) - l * sinf(poseTheta);
+  y += f * sinf(poseTheta) + l * cosf(poseTheta);
+}
+
+/** Read all visible IDs while stopped. Mark inside camera estimates eligible.
+ * Return false on a camera communication fault. Removed IDs are ignored.
+ */
 bool observeTags() {
   if (!cam.requestBlocks()) { motionFault = true; return false; }
   while (cam.available()) {
@@ -69,23 +82,26 @@ bool observeTags() {
     TagPose t = blockTagPose(b);
     if (t.status != 1 || !isfinite(t.range) || t.range <= 0) continue;
     LearnedTag &entry = tagMap[b.ID];
-    float quality = fabsf(t.heading);
-    if (entry.seen && quality >= entry.quality) continue;
-    float x, y; fieldPosition(x, y);
-    float f = CAMERA_FORWARD_CM + t.range + BLOCK_WIDTH_CM / 2.0f;
-    float l = CAMERA_LEFT_CM + t.range * tanf(t.heading * PI / 180.0f);
-    entry.x = x + f * cosf(poseTheta) - l * sinf(poseTheta);
-    entry.y = y + f * sinf(poseTheta) + l * cosf(poseTheta);
+    float bx, by, x, y;
+    cameraBlockPosition(t, bx, by); fieldPosition(x, y);
+    bool eligible = blockInside(bx, by);
+    // Prefer an inside estimate and then the most centered view of this ID.
+    if (entry.seen && entry.confirmed && !eligible) continue;
+    if (entry.seen && entry.confirmed == eligible && fabsf(t.heading) >= entry.quality) continue;
+    entry.x = bx; entry.y = by; entry.seen = true; entry.confirmed = eligible;
     entry.bearing = wrapAngle(poseTheta + t.heading * PI / 180.0f);
-    entry.quality = quality;
-    entry.distance = hypotf(entry.x - x, entry.y - y);
-    entry.seen = true;
+    entry.quality = fabsf(t.heading); entry.distance = hypotf(bx - x, by - y);
+    Serial.print(F("ID ")); Serial.print(b.ID);
+    Serial.print(eligible ? F(" eligible camera cm=") : F(" outside estimate cm="));
+    Serial.print(t.range, 1); Serial.print(F(" X=")); Serial.print(bx, 1);
+    Serial.print(F(" Y=")); Serial.println(by, 1);
   }
   return true;
 }
 
-/** Scan one full circle at the current position, then confirm each ID with sonar.
- * Return false on a camera/drive fault; unresolved detections are reported separately.
+/** Scan slowly until a camera-eligible block appears, or one full turn is empty.
+ * Choose the nearest in the current view, not the nearest in an unseen field.
+ * No sonar confirmation or camera request inside a PID loop.
  */
 bool learnMap() {
   mapReady = false; motionFault = false; unresolvedTags = false;
@@ -96,47 +112,24 @@ bool learnMap() {
   }
   const float initial = poseTheta;
   const int turns = (int)ceilf(360.0f / SCAN_ANGLE_DEG);
-  // No camera transactions occur during the PID-controlled turns.
   for (int i = 0; i < turns; ++i) {
     delay(SCAN_SETTLE_MS);
-    if (!observeTags() || !faceHeading(initial + (i + 1) * 2.0f * PI / turns)) return false;
-  }
-  // Revisit each visible ID. The sonar, not the printed tag size, sets its range.
-  for (int id = 1; id <= TAG_COUNT; ++id) {
-    LearnedTag &entry = tagMap[id];
-    if (!entry.seen || entry.removed) continue;
-    TagPose tag;
-    if (!faceHeading(entry.bearing)) return false;
-    delay(SCAN_SETTLE_MS);
-    if (!faceBlock(id, tag)) {
-      if (motionFault) return false;
-      unresolvedTags = true; continue;
+    if (!observeTags()) return false;
+    int id = nearestBlock();
+    if (id) {
+      mapReady = true;
+      Serial.print(F("Found eligible ID ")); Serial.print(id);
+      Serial.println(F("; stop scanning and collect."));
+      return true;
     }
-    float gap = readSonarCm();
-    if (gap < 0) {
-      // An unconfirmed tag inside the estimated field is not evidence of an empty pen.
-      if (blockInside(entry.x, entry.y)) unresolvedTags = true;
-      Serial.print(F("No usable echo for ID ")); Serial.println(id);
-      continue;
-    }
-    // A much nearer echo could belong to a different cube. Do not pick blindly.
-    if (gap + max(12.0f, 0.5f * tag.range) < tag.range) {
-      Serial.print(F("Range mismatch for ID ")); Serial.println(id);
-      unresolvedTags = true; continue;
-    }
-    sonarBlockPosition(gap, entry.x, entry.y);
-    fieldPosition(x, y);
-    entry.distance = hypotf(entry.x - x, entry.y - y);
-    entry.bearing = poseTheta;
-    entry.confirmed = blockInside(entry.x, entry.y);
-    Serial.print(F("ID ")); Serial.print(id);
-    Serial.println(entry.confirmed ? F(" inside; eligible") : F(" outside; ignored"));
+    if (!faceHeading(initial + (i + 1) * 2.0f * PI / turns)) return false;
   }
   mapReady = true;
+  Serial.println(F("Full scan: no eligible ID."));
   return true;
 }
 
-/** Return nearest sonar-confirmed, unremoved ID, or zero if none. */
+/** Return nearest eligible, unremoved ID from the current view, or zero. */
 int nearestBlock() {
   int best = 0;
   for (int id = 1; id <= TAG_COUNT; ++id) {

@@ -68,13 +68,19 @@ const float FIELD_CM = 150.0f;
 const float CENTER_CM = FIELD_CM / 2.0f;
 // Measure axle midpoint from each field edge at the starting corner.
 // Initial heading must point along +X, with +Y on the robot's left.
-const float START_X_CM = 30.0f, START_Y_CM = 30.0f;
+// Estimate inferred from reported 15 cm center undershoot; measure actual axle.
+const float START_X_CM = 19.4f, START_Y_CM = 19.4f;
 const float BODY_CLEARANCE_CM = 28.0f; // Estimated swept radius; measure.
 const float MAX_INSET_ERROR_CM = 5.0f; // Small odometry overshoot only.
 const float SCAN_ANGLE_DEG = 15.0f; // Turn, stop, settle, read all IDs.
 const unsigned long SCAN_SETTLE_MS = 250;
 const float VERIFY_OFFSET_CM = 25.0f;
-const float M4_TAG_RANGE_SCALE = 1800.0f; // Estimate; D helps check against sonar.
+const float M4_TAG_RANGE_SCALE = 1800.0f; // Estimate ONLY; calibrate with D at 30/50/80 cm.
+const float ALIGN_TOL_DEG = 5.0f; // Avoid tiny oscillating turns.
+const float CAMERA_APPROACH_STEP_CM = 15.0f; // Remeasure tag between short moves.
+const float SONAR_HANDOFF_CM = 40.0f; // Use echo for final staging if consistent.
+const bool ALLOW_CAMERA_FINAL = true; // Disable until camera scale is calibrated if needed.
+const float CAMERA_STAGING_TOL_CM = 1.5f; // Camera-only staging tolerance.
 const float BLOCK_WIDTH_CM = 7.62f; // Confirm cube width.
 const float SENSOR_FORWARD_CM = 8.0f; // Estimate; camera above sonar.
 const float SENSOR_LEFT_CM = 0.0f;

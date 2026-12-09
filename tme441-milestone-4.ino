@@ -64,6 +64,7 @@ void testDrive(float distanceCm);
 void testTurn(float degrees);
 void printMenu();
 bool learnMap();
+void cameraBlockPosition(const TagPose &tag, float &x, float &y);
 TagPose blockTagPose(const HUSKYLENSResult &b);
 TagPose readBlockTag(int id);
 void diagnoseBlockTags();
@@ -126,7 +127,7 @@ void loop() {
   // Manual commands remain available after startup mission completes.
   switch (cmd) {
     case 'C': Serial.println(goCenter() ? F("Center reached.") : F("Center blocked or drive failed.")); break;
-    case 'L': Serial.println(learnMap() ? F("Scan complete; P shows map.") : F("Scan stopped.")); break;
+    case 'L': Serial.println(learnMap() ? F("Scan paused at eligible tag or complete; P shows map.") : F("Scan stopped.")); break;
     case 'E': printEncoders(); break;
     case 'J': testEncoders(); break;
     case 'P': printMap(); break;
