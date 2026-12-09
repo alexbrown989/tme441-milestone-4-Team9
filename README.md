@@ -30,7 +30,8 @@ We implemented **both extra labor options**:
 flowchart TD
     S{"Start"} -- "M: home corner" --> A["Scan from corner, 0° to 90°"]
     S -- "Z: random start" --> L["Localize from wall tags 1 to 3"]
-    L --> B["Scan 360° from start position"]
+    L -- "Pose found" --> B["Scan 360° from start position"]
+    L -- "Tags missing or residual > 12 cm" --> X["Stop mission"]
     A --> R1{"Block?"}
     B --> R1
     R1 -- Yes --> P1["Pick up, deliver, flip"]
@@ -112,7 +113,7 @@ Set `USE_RETURN_ZONE = false` for the base nearest-edge removal.
 
 ## Extra Labor Option 2: Localization
 
-The robot starts at a random position and heading with at least 28 cm of turning clearance from every edge. The three large Milestone 2 tags at the corners are the landmarks.
+The robot starts at a random position and heading, at least 28 cm from every edge. That 28 cm is our estimated turning clearance for the robot body and held block. The three large Milestone 2 tags at the corners are the landmarks.
 
 | Wall tag | Position (cm) |
 |:---:|:---:|
@@ -122,7 +123,7 @@ The robot starts at a random position and heading with at least 28 cm of turning
 
 **Procedure** (`localization.ino`):
 
-1. Turn 360° in 15° steps, stopping to read the camera at each step.
+1. Sample 24 headings at 15° intervals, stopping to read the camera at each one.
 2. For each wall tag, keep the most centered sighting within ±20° of the camera axis. The software accepts readings from 10 to 230 cm; the long end of that range has not been physically validated.
 3. Convert each sighting to a point in the robot's starting frame using encoder odometry.
 4. Find the rotation and translation that best align the three measured points with their known positions (2D least squares).
@@ -240,11 +241,12 @@ These targets are reference values for troubleshooting commanded moves. At the 1
 3. Upload and open Serial Monitor at **115200 baud**.
 4. Open the claw, place the robot, and send a command:
    - **Base / Option 1:** home corner facing +x, send `M`.
-   - **Both options:** any pose at least 28 cm from every edge, send `Z`.
+   - **Both options:** any pose at least 28 cm (estimated turning clearance) from every edge, send `Z`.
 
 | Key | Action |
 |:---:|---|
 | `M` / `Z` | Full mission from home / from a random start |
+| `F` / `C` | Initial corner search / drive to center |
 | `Q` | Localize only |
 | `L` / `T` | Scan once / remove nearest block |
 | `D` | Show visible tags and distances (calibration) |
@@ -255,7 +257,7 @@ These targets are reference values for troubleshooting commanded moves. At the 1
 | Setting in `config.h` | Effect |
 |---|---|
 | `AUTO_RUN_M4 = true` | Start automatically 3 s after power-on |
-| `AUTO_LOCALIZE_M4 = true` | Auto-start uses the random-start mission (`Z`) |
+| `AUTO_LOCALIZE_M4 = true` | With `AUTO_RUN_M4 = true`, auto-start runs the random-start mission (`Z`) |
 | `USE_RETURN_ZONE = false` | Nearest-edge removal instead of Option 1 |
 | `EXPECTED_BLOCKS` | 0 = unknown, otherwise 2 to 4 |
 
@@ -310,7 +312,7 @@ Rather than replacing previously successful subsystems, we concentrated on findi
 
 ### Subsystems carried over from Milestone 2
 
-Milestone 4 reuses the camera navigation and dead reckoning that were physically tested in Milestone 2.
+Milestone 4 reuses the camera navigation and dead reckoning that were physically tested in Milestone 2. Data in this section comes from the Milestone 2 Report, pages 3 to 4.
 
 **Wall-tag distance:** six stationary trials with driving disabled, compared against a tape measure.
 
@@ -343,7 +345,7 @@ Earlier trials also showed about a 10° finishing-heading error, so rotation rem
 |:---:|:---:|:---:|
 | 15.00° | 13.54° | 1.46° (9.73%) |
 
-Tags became unreliable beyond about 30° off the camera's line of sight. This is why Milestone 4 reads the camera only while stopped and prefers centered landmark sightings.
+During Milestone 2 testing, tag recognition became unreliable when the tag face was oriented more than approximately 30° relative to the camera's line of sight. This is why Milestone 4 reads the camera only while stopped and prefers centered landmark sightings.
 
 ### Software acceptance criteria
 
@@ -371,17 +373,19 @@ The code checks these tolerances before continuing. They are programmed limits, 
 
 ## Known Limitations
 
-- The far corners of the pen are beyond block-tag range from either scan position.
+- Some regions of the pen, mainly near the far corners, may remain outside the camera's detection range from both scan positions.
 - In localization mode, blocks must use IDs 4 to 12; IDs 1 to 3 are reserved for the walls.
-- All three wall tags must be observed during the localization scan, and the start needs 28 cm of clearance from every edge.
+- All three wall tags must be observed during the localization scan, and the start needs about 28 cm (estimated) of clearance from every edge.
 - The 2 cm placement check uses the estimated cube position, so actual placement error may be larger.
 - All faces of a block share one tag, so the robot can't sense which side is up.
-- Heading error accumulates between camera fixes (about 10° observed in Milestone 2 trials).
+- Following initial landmark-based localization, the robot relies on encoder-based dead reckoning. Position and heading errors may accumulate throughout the mission (about 10° heading error was observed in Milestone 2 trials).
 
 ## Conclusion
 
 Milestone 4 brought together the feedback control, computer vision, dead reckoning, and mechanical manipulation developed throughout the course. Our final solution prioritizes simplicity and reliability by reusing previously tested subsystems while adding autonomous block acquisition, organized delivery, and landmark-based localization.
 
 The most significant lesson was that a successful mechatronic system depends on the integration of mechanical design, electronics, sensing, and control rather than the performance of any single component. Increasing software complexity did not necessarily improve performance; several of our most useful improvements came from simplifying decisions, recalibrating sensors, and reusing tested functions.
+
+Future improvements would focus on expanding search coverage, reducing accumulated odometry error through repeated landmark localization, and improving block placement accuracy.nd control rather than the performance of any single component. Increasing software complexity did not necessarily improve performance; several of our most useful improvements came from simplifying decisions, recalibrating sensors, and reusing tested functions.
 
 Future improvements would focus on expanding search coverage, reducing accumulated odometry error through repeated landmark localization, and improving block placement accuracy.
