@@ -48,6 +48,7 @@ TagPose blockTagPose(const HUSKYLENSResult &b) {
 /** Read the chosen M4 ID from all visible detections; return found/absent/error. */
 TagPose readBlockTag(int id) {
   TagPose best = {0, -1.0f, 0.0f, 0, 0};
+  if (isLandmarkID(id)) return best;
   if (!cameraReady || !tagMode || !cam.requestBlocks()) {
     best.status = -2; return best;
   }
@@ -70,6 +71,7 @@ void diagnoseBlockTags() {
     HUSKYLENSResult b = cam.read();
     TagPose t = blockTagPose(b);
     if (t.status != 1) continue;
+    if (isLandmarkID(b.ID)) t.range = RANGE_SCALE / b.height - RANGE_OFFSET_CM;
     ++count;
     Serial.print(F("ID=")); Serial.print(b.ID);
     Serial.print(F(" height_px=")); Serial.print(b.height);

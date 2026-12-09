@@ -82,6 +82,14 @@ void sonarBlockPosition(float gap, float &x, float &y);
 int nearestBlock();
 bool removeOneBlock();
 bool runMilestone4();
+bool runLocalizedMission();
+bool localizeFromCorners();
+bool runMissionCore(bool localized);
+bool isLandmarkID(int id);
+bool flipAssist();
+bool moveWheels(float leftCm, float rightCm);
+bool localizedMode = false; // IDs 1–3 are reserved for wall tags in this mode.
+
 void printEncoders();
 void testEncoders();
 float wrapAngle(float angle);
@@ -115,7 +123,7 @@ void setup() {
   if (AUTO_RUN_M4) {
     Serial.println(F("M4 starts after startup delay. Keep clear."));
     delay(START_DELAY_MS);
-    bool success = runMilestone4();
+    bool success = AUTO_LOCALIZE_M4 ? runLocalizedMission() : runMilestone4();
     stopDriving();
     Serial.println(success ? F("M4 commands complete; inspect result.") : F("M4 stopped."));
   }
@@ -135,6 +143,8 @@ void loop() {
     case 'P': printMap(); break;
     case 'D': diagnoseBlockTags(); break;
     case 'T': Serial.println(removeOneBlock() ? F("Removal commands complete; inspect cube.") : F("Removal stopped.")); break;
+    case 'Q': Serial.println(localizeFromCorners() ? F("Localization complete; inspect field pose.") : F("Localization failed; stopped.")); break;
+    case 'Z': Serial.println(runLocalizedMission() ? F("Combined M4 complete; inspect result.") : F("Combined M4 stopped.")); break;
     case 'M': Serial.println(runMilestone4() ? F("M4 commands complete; inspect result.") : F("M4 stopped.")); break;
     case 'B': invalidateMap(); if (prepareTagMode()) Serial.println(runMilestone2()); break;
     case 't': testStepperMotor(); break;
@@ -185,6 +195,7 @@ void printMenu() {
   Serial.println(F("u: ultrasonic range; a: ultrasonic+encoder approach; m: full cube mission"));
   Serial.println(F("w: drive forward; d: drive backward; l/r: turn left/right"));
   Serial.println(F("p: print odometry; ?: menu"));
+  Serial.println(F("Q: localize from wall IDs 1-3; Z: both bonuses from random start."));
   Serial.println(AUTO_RUN_M4 ? F("Automatic M4 on boot/reset. Match physical claw to CLAW_STARTS_OPEN; clear floor.") : F("Manual mode. Match physical claw to CLAW_STARTS_OPEN; clear floor before M."));
   Serial.println(F("E: encoder counts; J: PWM test (wheels lifted); C: go center."));
   Serial.println(F("D: tags/sonar; F: launch scan; L: scan; P: map; T: remove nearest; M: full M4.\nB: original M2 mission; k then 1/2/3: individual old tag tests; h: home."));

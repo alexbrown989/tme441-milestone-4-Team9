@@ -99,6 +99,15 @@ const float SONAR_FORWARD_CM = SENSOR_FORWARD_CM;
 const float SONAR_LEFT_CM = SENSOR_LEFT_CM;
 const float DROP_OUTSIDE_CM = 14.0f;
 const float FLIP_RETREAT_CM = 15.0f;
+const float FLIP_ASSIST_CM = 5.0f; // Forward while holding, then undo actual encoder travel.
+const float FLIP_RETURN_TOL_CM = 1.0f;
+// Option 2: landmark centers from the assignment diagram; measure real mounting offsets.
+const float LANDMARK_X[3] = {150.0f,150.0f,0.0f};
+const float LANDMARK_Y[3] = {0.0f,150.0f,150.0f};
+const float LOCALIZE_MAX_RESIDUAL_CM = 12.0f;
+const float LOCALIZE_MAX_RANGE_CM = 230.0f;
+const bool AUTO_LOCALIZE_M4 = false; // When autostart enabled, true selects both bonuses.
+
 const float LIFTED_CUBE_REACH_CM = SONAR_FORWARD_CM + GRIP_DEPTH_CM + BLOCK_WIDTH_CM/2;
 const int ENCODER_TEST_PWM = 110; // Wheels off the ground only.
 const unsigned long ENCODER_TEST_MS = 500;

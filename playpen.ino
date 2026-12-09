@@ -77,6 +77,29 @@ bool finalGripDrive(float cm, bool outside) {
   return true;
 }
 
+/** Advance for the mechanical flip, then retrace each wheel's measured travel.
+ * Return false if either movement fails or the estimated starting pose is not recovered.
+ * Called only with a held cube; no release until the return is complete.
+ */
+bool flipAssist() {
+  if (FLIP_ASSIST_CM <= 0) return true;
+  stopDriving(); updateOdometry();
+  float x0=poseX, y0=poseY, h0=poseTheta;
+  long l0=enc_l.read(), r0=enc_r.read();
+  if (!driveDistance(FLIP_ASSIST_CM)) { motionFault=true; return false; }
+  const float cmPerTick=PI*WHEEL_DIAMETER_CM/ENCODER_TICKS_PER_WHEEL_REV;
+  float dl=(enc_l.read()-l0)*cmPerTick, dr=(enc_r.read()-r0)*cmPerTick;
+  Serial.print(F("Flip assist measured L/R cm=")); Serial.print(dl,2); Serial.print('/'); Serial.println(dr,2);
+  if (dl<=0 || dr<=0 || !moveWheels(-dl,-dr)) { motionFault=true; return false; }
+  updateOdometry();
+  float error=hypotf(poseX-x0,poseY-y0);
+  Serial.print(F("Flip assist return error cm=")); Serial.println(error,2);
+  if(error>FLIP_RETURN_TOL_CM || fabsf(wrapAngle(poseTheta-h0))>3.0f*PI/180.0f) {
+    motionFault=true; return false;
+  }
+  return true;
+}
+
 /** Go toward an interior waypoint x,y (cm). Return 1 reached, 0 obstacle, -1 fault.
  * Check sonar before the long straight drive; stop short of a detected obstacle.
  */
@@ -188,9 +211,11 @@ bool gripBlock(int id, bool outside) {
   if (!shiftSideways(shift)) { motionFault = true; return false; }
   if (!finalGripDrive(gap - GRIP_DEPTH_CM, outside)) return false;
   if (!setClawOpen(false)) return false;
-  // The tightened gear flips the cube as it lifts.
+  // Lift starts the quarter-turn; a short measured forward/reverse completes it.
   moveServo(SERVO_LIFT); delay(SERVO_SETTLE_MS);
-  return true;
+  float ax,ay; fieldPosition(ax,ay);
+  if (!outside && !blockInside(ax+FLIP_ASSIST_CM*cosf(poseTheta),ay+FLIP_ASSIST_CM*sinf(poseTheta))) return false;
+  return flipAssist();
 }
 
 /** Estimate released cube center x,y (cm) using the lifted claw geometry. */
@@ -275,7 +300,7 @@ bool checkCarryView(int held) {
   if (!cam.requestBlocks()) { motionFault = true; return false; }
   while (cam.available()) {
     HUSKYLENSResult b = cam.read();
-    if (b.ID < 1 || b.ID > TAG_COUNT || b.ID == held || tagMap[b.ID].removed) continue;
+    if (b.ID < 1 || b.ID > TAG_COUNT || isLandmarkID(b.ID) || b.ID == held || tagMap[b.ID].removed) continue;
     TagPose tag = blockTagPose(b);
     if (tag.status != 1) continue;
     float x,y; cameraBlockPosition(tag,x,y);
@@ -440,7 +465,7 @@ bool organizedDelivery(int id) {
   if(!checkedStraight(-FLIP_RETREAT_CM,true)||!shiftSideways(CLAW_LEFT_OFFSET_CM)||!faceHeading(-PI/2)) return false;
   delay(SCAN_SETTLE_MS);
   if(!gripBlock(id,true)||!faceHeading(-PI/2)) return false;
-  // The lift has already flipped the cube. Do not rock or push the chassis.
+  // The measured flip assist has already returned the chassis to its pickup pose.
   dropPosition(dx,dy);
   if(!returnDropClear(dx,dy,sx)) {
     Serial.print(F("Placement correction X=")); Serial.print(dx,2); Serial.print(F(" Y=")); Serial.print(dy,2); Serial.print(F(" slot=")); Serial.println(sx,2);
@@ -517,14 +542,23 @@ bool launchSearch() {
  * Return false if counts are incomplete or a movement/manipulation fails.
  */
 bool runMilestone4() {
+  localizedMode=false;
+  return runMissionCore(false);
+}
+
+/** Execute pickup/delivery from a known or localized field pose. */
+bool runMissionCore(bool localized) {
   stopDriving(); motionFault=false;
   if(!blockInside(START_X_CM,START_Y_CM)||!clawStateKnown||!prepareTagMode()||
      EXPECTED_BLOCKS<0||EXPECTED_BLOCKS==1||EXPECTED_BLOCKS>4) return false;
-  resetOdometry();
+  if(!localized) resetOdometry();
   for(int id=1;id<=TAG_COUNT;++id) { tagMap[id]=LearnedTag{}; obstacleSeen[id]=false; }
   if(!setClawOpen(true)) return false;
   moveServo(SERVO_DOWN); delay(SERVO_SETTLE_MS);
-  if(!launchSearch()) return false;
+  if(localized) {
+    // Start at the measured pose rather than pretending it is the home corner.
+    if(!learnMap()) return false;
+  } else if(!launchSearch()) return false;
   // If a tag was seen at launch, enter just far enough for a safe turn and
   // attempt it before proceeding to the center. Otherwise go directly to center.
   if(nearestBlock()) {
@@ -541,7 +575,7 @@ bool runMilestone4() {
       fieldPosition(x,y);
     }
     if(insideField(x,y)) {
-      if(!learnMap()) return false;
+      if(!localized && !learnMap()) return false;
       if(nearestBlock()&&!removeOneBlock()) {
         if(motionFault||!clawIsOpen||!mapReady) return false;
         Serial.println(F("Launch pickup not staged; retry from center."));

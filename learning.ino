@@ -81,7 +81,7 @@ bool observeTags() {
   if (!cam.requestBlocks()) { motionFault = true; return false; }
   while (cam.available()) {
     HUSKYLENSResult b = cam.read();
-    if (b.ID < 1 || b.ID > TAG_COUNT || tagMap[b.ID].removed) continue;
+    if (b.ID < 1 || b.ID > TAG_COUNT || isLandmarkID(b.ID) || tagMap[b.ID].removed) continue;
     TagPose t = blockTagPose(b);
     if (t.status != 1 || !isfinite(t.range) || t.range <= 0) continue;
     LearnedTag &entry = tagMap[b.ID];
@@ -137,7 +137,7 @@ bool learnMap() {
 int nearestBlock() {
   int best = 0;
   for (int id = 1; id <= TAG_COUNT; ++id) {
-    if (tagMap[id].confirmed && !tagMap[id].removed &&
+    if (!isLandmarkID(id) && tagMap[id].confirmed && !tagMap[id].removed &&
         (!best || tagMap[id].distance < tagMap[best].distance)) best = id;
   }
   return best;
