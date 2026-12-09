@@ -59,7 +59,7 @@ const int VERIFY_TAG_ID = 1;
 const float ACTUAL_DISTANCE_CM = -1.0f; // Optional ruler reference; negative disables.
 const float ACTUAL_ANGLE_DEG = 999.0f;  // Optional angle reference; 999 disables.
 
-// 6. MILESTONE 4: CENTER SEARCH (cm and degrees).
+// 6. MILESTONE 4: START + CENTER SEARCH (cm and degrees).
 const bool AUTO_RUN_M4 = false; // Enable after testing on the floor.
 const unsigned long START_DELAY_MS = 3000;
 const int TAG_COUNT = 12;
@@ -75,7 +75,15 @@ const float PICKUP_AXLE_CLEARANCE_CM = 20.0f; // Estimated chassis clearance for
 const float MAX_INSET_ERROR_CM = 5.0f; // Small odometry overshoot only.
 const float SCAN_ANGLE_DEG = 15.0f; // Turn, stop, settle, read all IDs.
 const unsigned long SCAN_SETTLE_MS = 250;
-const float CORNER_INSET_CM = 45.0f; // Keep axle inside the estimated swept clearance.
+// Option 1 (+0.2): use the designated return rectangle instead of nearest edge.
+const bool USE_RETURN_ZONE = true; // false restores the normal nearest-edge removal.
+const float RETURN_MIN_X_CM = 50.0f, RETURN_MAX_X_CM = 100.0f;
+const float RETURN_MIN_Y_CM = -25.0f, RETURN_MAX_Y_CM = 0.0f;
+const float RETURN_FIRST_Y_CM = -7.0f, RETURN_FINAL_Y_CM = -17.0f;
+const float RETURN_STAGE_Y_CM = 46.0f; // Turn inside before approaching the return zone.
+const float CARRY_STEP_CM = 12.0f; // Stop to check for obstacles between moves.
+const float CARRY_HALF_WIDTH_CM = 15.0f; // Estimated straight swept half-width; measure.
+const float RETURN_X_TOL_CM = 2.0f; // Estimated placement tolerance, not a measured accuracy.
 const float M4_TAG_RANGE_SCALE = 1383.3f; // Mean of 30*44, 50*28, 55*26 (measured).
 const float CAMERA_RELIABLE_RANGE_CM = 55.0f; // Observed recognition limit; planning reference, not a cutoff.
 const float ALIGN_TOL_DEG = 5.0f; // Avoid tiny oscillating turns.

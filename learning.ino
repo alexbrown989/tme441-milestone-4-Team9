@@ -5,6 +5,9 @@ struct LearnedTag {
 };
 LearnedTag tagMap[TAG_COUNT + 1] = {}; // One entry per learned ID.
 bool mapReady = false, motionFault = false, unresolvedTags = false;
+// Keep recent obstacle observations across scans, separate from pickup candidates.
+bool obstacleSeen[TAG_COUNT + 1] = {};
+float obstacleX[TAG_COUNT + 1] = {}, obstacleY[TAG_COUNT + 1] = {};
 
 /** Invalidate scan results after manual motion or another mission. */
 void invalidateMap() { mapReady = false; }
@@ -85,6 +88,7 @@ bool observeTags() {
     float bx, by, x, y;
     cameraBlockPosition(t, bx, by); fieldPosition(x, y);
     bool eligible = blockInside(bx, by);
+    if (eligible) { obstacleSeen[b.ID] = true; obstacleX[b.ID] = bx; obstacleY[b.ID] = by; }
     // Prefer an inside estimate and then the most centered view of this ID.
     if (entry.seen && entry.confirmed && !eligible) continue;
     if (entry.seen && entry.confirmed == eligible && fabsf(t.heading) >= entry.quality) continue;

@@ -64,6 +64,7 @@ void testDrive(float distanceCm);
 void testTurn(float degrees);
 void printMenu();
 bool learnMap();
+bool launchSearch();
 void cameraBlockPosition(const TagPose &tag, float &x, float &y);
 TagPose blockTagPose(const HUSKYLENSResult &b);
 TagPose readBlockTag(int id);
@@ -127,6 +128,7 @@ void loop() {
   // Manual commands remain available after startup mission completes.
   switch (cmd) {
     case 'C': Serial.println(goCenter() ? F("Center reached.") : F("Center blocked or drive failed.")); break;
+    case 'F': Serial.println(launchSearch() ? F("Launch scan complete; P shows map.") : F("Launch scan failed.")); break;
     case 'L': Serial.println(learnMap() ? F("Scan paused at eligible tag or complete; P shows map.") : F("Scan stopped.")); break;
     case 'E': printEncoders(); break;
     case 'J': testEncoders(); break;
@@ -185,6 +187,6 @@ void printMenu() {
   Serial.println(F("p: print odometry; ?: menu"));
   Serial.println(AUTO_RUN_M4 ? F("Automatic M4 on boot/reset. Match physical claw to CLAW_STARTS_OPEN; clear floor.") : F("Manual mode. Match physical claw to CLAW_STARTS_OPEN; clear floor before M."));
   Serial.println(F("E: encoder counts; J: PWM test (wheels lifted); C: go center."));
-  Serial.println(F("D: tags/sonar; L: scan; P: map; T: remove nearest; M: full M4.\nB: original M2 mission; k then 1/2/3: individual old tag tests; h: home."));
+  Serial.println(F("D: tags/sonar; F: launch scan; L: scan; P: map; T: remove nearest; M: full M4.\nB: original M2 mission; k then 1/2/3: individual old tag tests; h: home."));
   Serial.println(F("Test actuators unloaded. Tests block; physical power cutoff is the emergency stop."));
 }

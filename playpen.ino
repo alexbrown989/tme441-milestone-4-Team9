@@ -1,4 +1,4 @@
-/* M4: center and inset corners, remove detected blocks, repeat, return home. */
+/* M4: search at launch and center; remove blocks to the return zone or nearest edge. */
 
 /** Choose the nearest edge to block center x,y (cm). Return outward heading and drop point. */
 ExitPlan nearestExit(float x, float y) {
@@ -239,88 +239,320 @@ bool retreatInside() {
   return false;
 }
 
-/** Remove the nearest eligible block. Return false on any incomplete operation. */
-bool removeOneBlock() {
-  if (!mapReady || !clawStateKnown || !clawIsOpen) return false;
-  int id = nearestBlock();
-  if (!id) return false;
-  Serial.print(F("Collecting nearest ID ")); Serial.println(id);
-  // The scan stopped with this ID in view. Do not turn away unnecessarily.
-  TagPose initial = readBlockTag(id);
-  if (initial.status == -2) { motionFault = true; return false; }
-  if (initial.status != 1 && !faceHeading(tagMap[id].bearing)) return false;
-  delay(SCAN_SETTLE_MS);
-  if (!gripBlock(id, false)) { Serial.println(F("Pickup failed; inspect staging/echo.")); return false; }
-  // From here a failure may have left a held or partly flipped cube.
-  mapReady = false;
-  ExitPlan exit = nearestExit(tagMap[id].x, tagMap[id].y);
-  if (!firstTip(exit) || !secondTip(id, exit)) {
-    Serial.println(F("Removal incomplete; inspect cube before restart.")); return false;
+/** Count IDs already removed. Return number of occupied delivery slots. */
+int removedCount() {
+  int count = 0;
+  for (int id = 1; id <= TAG_COUNT; ++id) if (tagMap[id].removed) ++count;
+  return count;
+}
+
+/** Return the center X of slot 0..3, evenly spaced across the 50 cm rectangle. */
+float returnSlotX(int slot) {
+  return RETURN_MIN_X_CM + (slot + 0.5f) * (RETURN_MAX_X_CM - RETURN_MIN_X_CM) / 4.0f;
+}
+
+/** True when a cube center x,y leaves room for its full rotated footprint. */
+bool cubeInReturnZone(float x, float y) {
+  float r = BLOCK_WIDTH_CM * 0.707107f;
+  return x >= RETURN_MIN_X_CM + r && x <= RETURN_MAX_X_CM - r &&
+         y >= RETURN_MIN_Y_CM + r && y <= RETURN_MAX_Y_CM - r;
+}
+
+/** Distance from point px,py to the finite segment A-B (all cm). */
+float pointSegmentDistance(float px, float py, float ax, float ay, float bx, float by) {
+  float dx = bx-ax, dy = by-ay, dd = dx*dx+dy*dy;
+  float u = dd > 0.001f ? constrain(((px-ax)*dx+(py-ay)*dy)/dd,0.0f,1.0f) : 0.0f;
+  return hypotf(px-ax-u*dx,py-ay-u*dy);
+}
+
+/** Update nearby obstacle coordinates from visible tags, excluding held/removed IDs.
+ * Return false on camera communication failure. Read only while stopped.
+ */
+bool checkCarryView(int held) {
+  if (!cam.requestBlocks()) { motionFault = true; return false; }
+  while (cam.available()) {
+    HUSKYLENSResult b = cam.read();
+    if (b.ID < 1 || b.ID > TAG_COUNT || b.ID == held || tagMap[b.ID].removed) continue;
+    TagPose tag = blockTagPose(b);
+    if (tag.status != 1) continue;
+    float x,y; cameraBlockPosition(tag,x,y);
+    if (blockInside(x,y)) { obstacleSeen[b.ID]=true; obstacleX[b.ID]=x; obstacleY[b.ID]=y; }
   }
-  float dx, dy; dropPosition(dx, dy);
-  float half = BLOCK_WIDTH_CM / 2;
-  bool outside = exit.side == 0 ? dx <= -half : exit.side == 1 ? dx >= FIELD_CM + half :
-                 exit.side == 2 ? dy <= -half : dy >= FIELD_CM + half;
-  if (!outside || !retreatInside()) return false;
-  tagMap[id].removed = true; tagMap[id].x = dx; tagMap[id].y = dy;
-  moveServo(SERVO_DOWN); delay(SERVO_SETTLE_MS);
-  mapReady = false;
   return true;
 }
 
-/** Run M4 from the starting corner. Search center first, then inset corners.
- * Collect immediately on detection. Return home after an empty search; false
- * reports faults, incomplete coverage, or fewer blocks than required.
+/** Check a straight loaded route from axle A to B, including forward claw reach.
+ * id is the carried block. Known obstacles are inflated by the straight swept width.
+ */
+bool carryClear(float ax,float ay,float bx,float by,int id) {
+  float d=hypotf(bx-ax,by-ay);
+  if (d < 0.1f) return true;
+  float ux=(bx-ax)/d,uy=(by-ay)/d;
+  float reach=LIFTED_CUBE_REACH_CM + BLOCK_WIDTH_CM*0.707107f;
+  for(int k=1;k<=TAG_COUNT;++k) {
+    if(k==id || tagMap[k].removed || !obstacleSeen[k]) continue;
+    if(pointSegmentDistance(obstacleX[k],obstacleY[k],ax,ay,bx+reach*ux,by+reach*uy)
+       < CARRY_HALF_WIDTH_CM+BLOCK_WIDTH_CM/2) return false;
+  }
+  return true;
+}
+
+/** Check the estimated sweep before changing heading with a held cube. */
+bool carryTurnClear(int id) {
+  float x,y; fieldPosition(x,y);
+  for(int k=1;k<=TAG_COUNT;++k) {
+    if(k==id||tagMap[k].removed||!obstacleSeen[k]) continue;
+    if(hypotf(obstacleX[k]-x,obstacleY[k]-y)<BODY_CLEARANCE_CM+BLOCK_WIDTH_CM/2) return false;
+  }
+  return true;
+}
+
+/** Back along the just-traversed pickup path to obtain turning clearance.
+ * No rear sensor: stop if the known obstacle map blocks this short retreat.
+ */
+bool backForCarryTurn(int id) {
+  for(int n=0;n<3;++n) {
+    float x,y; fieldPosition(x,y);
+    if(insideField(x,y)&&carryTurnClear(id)) return true;
+    float nx=x-10.0f*cosf(poseTheta),ny=y-10.0f*sinf(poseTheta);
+    if(!blockInside(nx,ny)) return false;
+    for(int k=1;k<=TAG_COUNT;++k) {
+      if(k==id||tagMap[k].removed||!obstacleSeen[k]) continue;
+      if(pointSegmentDistance(obstacleX[k],obstacleY[k],x,y,nx,ny)<CARRY_HALF_WIDTH_CM+BLOCK_WIDTH_CM/2) return false;
+    }
+    if(!driveDistance(-10.0f)) { motionFault=true; return false; }
+  }
+  float x,y; fieldPosition(x,y);
+  return insideField(x,y)&&carryTurnClear(id);
+}
+
+/** Move a loaded robot to an interior waypoint x,y (cm).
+ * Return 1 reached, 0 blocked, -1 motor/camera failure. Check between short moves.
+ */
+int carryWaypoint(float x,float y,int id) {
+  if (!insideField(x,y)) return 0;
+  for (int n=0;n<20;++n) {
+    float ax,ay; fieldPosition(ax,ay);
+    float d=hypotf(x-ax,y-ay);
+    if(d<=1.0f) return 1;
+    if(!carryClear(ax,ay,x,y,id)) return 0;
+    float heading=atan2f(y-ay,x-ax);
+    if(fabsf(wrapAngle(heading-poseTheta))>5.0f*PI/180.0f&&!carryTurnClear(id)) return 0;
+    if(!faceHeading(heading)) return -1;
+    delay(SCAN_SETTLE_MS);
+    if(!checkCarryView(id)) return -1;
+    fieldPosition(ax,ay); d=hypotf(x-ax,y-ay);
+    if(!carryClear(ax,ay,x,y,id)) return 0;
+    float step=min(d,CARRY_STEP_CM);
+    // An echo near the lifted payload may be the payload itself. A farther
+    // obstruction within the next move is a reason to stop and try another route.
+    float echo=readSonarCm();
+    if(echo>=0 && (echo<8.0f || (echo>GRIP_DEPTH_CM+8.0f && echo<step+STAGING_DEPTH_CM))) return 0;
+    if(!checkedStraight(step,false)) return -1;
+  }
+  return 0;
+}
+
+/** Route to delivery staging x,y; try direct path then a small set of detours.
+ * No corner search: these waypoints are only used if a loaded path is blocked.
+ */
+bool routeDelivery(float x,float y,int id) {
+  int result=carryWaypoint(x,y,id);
+  if(result!=0) return result==1;
+  const float detour[5][2]={{75,75},{35,75},{115,75},{35,46},{115,46}};
+  for(int i=0;i<5;++i) {
+    float ax,ay; fieldPosition(ax,ay);
+    float wx=detour[i][0],wy=detour[i][1];
+    if(!carryClear(ax,ay,wx,wy,id)||!carryClear(wx,wy,x,y,id)) continue;
+    result=carryWaypoint(wx,wy,id);
+    if(result<0) return false;
+    if(result==1) { result=carryWaypoint(x,y,id); if(result!=0) return result==1; }
+  }
+  Serial.println(F("Delivery route blocked; holding cube, inspect field."));
+  return false;
+}
+
+/** Find an unoccupied slot with a clear approach, trying alternatives if blocked.
+ * Return 0..3 on reaching staging and facing outward, -1 if none can be reached.
+ */
+int chooseReturnSlot(int id) {
+  if(!checkCarryView(id)||!backForCarryTurn(id)) return -1;
+  bool tried[4]={false,false,false,false};
+  for(int attempt=0;attempt<4;++attempt) {
+    int slot=-1; float best=1e9f, ax,ay; fieldPosition(ax,ay);
+    for(int k=0;k<4;++k) {
+      if(tried[k]) continue;
+      float sx=returnSlotX(k), stageX=sx-CLAW_LEFT_OFFSET_CM;
+      bool occupied=false;
+      for(int j=1;j<=TAG_COUNT;++j) if(tagMap[j].removed&&fabsf(tagMap[j].x-sx)<6.25f) occupied=true;
+      if(occupied||!carryClear(stageX,RETURN_STAGE_Y_CM,stageX,0,id)) continue;
+      float d=hypotf(stageX-ax,RETURN_STAGE_Y_CM-ay);
+      if(d<best) { best=d;slot=k; }
+    }
+    if(slot<0) return -1;
+    tried[slot]=true;
+    float stageX=returnSlotX(slot)-CLAW_LEFT_OFFSET_CM;
+    if(!routeDelivery(stageX,RETURN_STAGE_Y_CM,id)) {
+      if(motionFault) return -1;
+      continue;
+    }
+    if(!carryTurnClear(id)) continue;
+    if(!faceHeading(-PI/2)) return -1;
+    delay(SCAN_SETTLE_MS);
+    if(!checkCarryView(id)) return -1;
+    fieldPosition(ax,ay);
+    if(carryClear(ax,ay,ax,0,id)) return slot;
+  }
+  return -1;
+}
+
+/** Place one cube in a free return slot. Two releases facing negative Y.
+ * Return true on estimated placement; actual inversion is not sensed.
+ */
+bool organizedDelivery(int id) {
+  int slot=chooseReturnSlot(id);
+  if(slot<0) return false;
+  float sx=returnSlotX(slot);
+  float dx,dy; dropPosition(dx,dy);
+  if(fabsf(dx-sx)>RETURN_X_TOL_CM) return false;
+  // First tip near the inner side of the zone, leaving room for the second.
+  float travel=dy-RETURN_FIRST_Y_CM;
+  if(travel<0||!checkedStraight(travel,true)||!setClawOpen(true)) return false;
+  delay(FLIP_SETTLE_MS);
+  Serial.println(F("Return zone: first release; regrip same ID."));
+  if(!checkedStraight(-FLIP_RETREAT_CM,true)||!shiftSideways(CLAW_LEFT_OFFSET_CM)||!faceHeading(-PI/2)) return false;
+  delay(SCAN_SETTLE_MS);
+  if(!gripBlock(id,true)||!faceHeading(-PI/2)) return false;
+  dropPosition(dx,dy);
+  // A fixed forward move can overshoot the narrow zone. Use the measured pose.
+  travel=dy-RETURN_FINAL_Y_CM;
+  // Correct a small lateral error on the forward leg, then restore the flip axis.
+  // Large errors require manual inspection rather than a sideways turn near cubes.
+  float lateral=sx-dx;
+  if(travel<0.5f || travel>SECOND_FLIP_FORWARD_CM+8.0f || fabsf(lateral)>4.0f) {
+    Serial.println(F("Second release would miss slot; holding cube.")); return false;
+  }
+  float correction=atan2f(lateral,travel);
+  if(fabsf(correction)>25.0f*PI/180.0f) return false;
+  if(!faceHeading(-PI/2+correction)||!checkedStraight(hypotf(travel,lateral),true)||!faceHeading(-PI/2)) return false;
+  dropPosition(dx,dy);
+  if(!cubeInReturnZone(dx,dy)||fabsf(dx-sx)>RETURN_X_TOL_CM) return false;
+  // Check the modeled footprint against previously delivered cubes.
+  for(int k=1;k<=TAG_COUNT;++k) if(tagMap[k].removed &&
+    hypotf(dx-tagMap[k].x,dy-tagMap[k].y)<BLOCK_WIDTH_CM*1.414214f) return false;
+  if(!setClawOpen(true)) return false;
+  delay(FLIP_SETTLE_MS);
+  Serial.print(F("Return slot ")); Serial.print(slot+1); Serial.print(F(" estimated X="));
+  Serial.print(dx,1); Serial.print(F(" Y=")); Serial.println(dy,1);
+  if(!retreatInside()) return false;
+  tagMap[id].x=dx; tagMap[id].y=dy;
+  return true;
+}
+
+/** Remove the nearest visible eligible block. Return false on incomplete operation. */
+bool removeOneBlock() {
+  if (!mapReady || !clawStateKnown || !clawIsOpen) return false;
+  int id=nearestBlock();
+  if(!id || removedCount()>=4) return false;
+  Serial.print(F("Collecting nearest ID ")); Serial.println(id);
+  TagPose initial=readBlockTag(id);
+  if(initial.status==-2) { motionFault=true; return false; }
+  if(initial.status!=1&&!faceHeading(tagMap[id].bearing)) return false;
+  delay(SCAN_SETTLE_MS);
+  if(!gripBlock(id,false)) { Serial.println(F("Pickup failed; inspect staging/echo.")); return false; }
+  // Never automatically retry a partly completed manipulation.
+  mapReady=false;
+  if(USE_RETURN_ZONE) {
+    if(!organizedDelivery(id)) {
+      Serial.println(F("Organized delivery incomplete; inspect cube before restart.")); return false;
+    }
+  } else {
+    ExitPlan exit=nearestExit(tagMap[id].x,tagMap[id].y);
+    if(!firstTip(exit)||!secondTip(id,exit)) return false;
+    float dx,dy; dropPosition(dx,dy);
+    float half=BLOCK_WIDTH_CM/2;
+    bool outside=exit.side==0?dx<=-half:exit.side==1?dx>=FIELD_CM+half:exit.side==2?dy<=-half:dy>=FIELD_CM+half;
+    if(!outside||!retreatInside()) return false;
+    tagMap[id].x=dx; tagMap[id].y=dy;
+  }
+  tagMap[id].removed=true;
+  obstacleSeen[id]=false;
+  moveServo(SERVO_DOWN); delay(SERVO_SETTLE_MS);
+  return true;
+}
+
+/** Search inward from the starting corner, stopping on the first eligible ID.
+ * Do not spin toward the outside at the corner. Return false on camera/motor fault.
+ */
+bool launchSearch() {
+  mapReady=false;
+  Serial.println(F("Search at starting corner (inward views only)."));
+  if(!prepareTagMode()) return false;
+  for(int angle=0;angle<=90;angle+=15) {
+    if(angle && !faceHeading(angle*PI/180.0f)) return false;
+    delay(SCAN_SETTLE_MS);
+    if(!observeTags()) return false;
+    if(nearestBlock()) { mapReady=true; return true; }
+  }
+  return true;
+}
+
+/** Run the simplified mission: launch check, center search, collect, repeat, home.
+ * Return false if counts are incomplete or a movement/manipulation fails.
  */
 bool runMilestone4() {
-  stopDriving(); motionFault = false;
-  if (!blockInside(START_X_CM, START_Y_CM) || !clawStateKnown || !prepareTagMode() ||
-      CORNER_INSET_CM < BODY_CLEARANCE_CM || CORNER_INSET_CM >= CENTER_CM ||
-      EXPECTED_BLOCKS < 0 || EXPECTED_BLOCKS == 1 || EXPECTED_BLOCKS > 4) return false;
+  stopDriving(); motionFault=false;
+  if(!blockInside(START_X_CM,START_Y_CM)||!clawStateKnown||!prepareTagMode()||
+     EXPECTED_BLOCKS<0||EXPECTED_BLOCKS==1||EXPECTED_BLOCKS>4) return false;
   resetOdometry();
-  for (int id = 1; id <= TAG_COUNT; ++id) tagMap[id] = LearnedTag{};
-  if (!setClawOpen(true)) return false;
+  for(int id=1;id<=TAG_COUNT;++id) { tagMap[id]=LearnedTag{}; obstacleSeen[id]=false; }
+  if(!setClawOpen(true)) return false;
   moveServo(SERVO_DOWN); delay(SERVO_SETTLE_MS);
-  const float lo = CORNER_INSET_CM, hi = FIELD_CM - lo;
-  // Visit the four corners in order; midpoint fallback helps with blocked views.
-  const float points[9][2] = {{CENTER_CM,CENTER_CM},{lo,lo},{hi,lo},{hi,hi},{lo,hi},
-    {CENTER_CM,lo},{hi,CENTER_CM},{CENTER_CM,hi},{lo,CENTER_CM}};
-  int removed = 0;
-  // At most four collections plus a final empty search.
-  for (int pass = 0; pass < 5; ++pass) {
-    bool collected = false, incomplete = false, failedPickup = false;
-    for (int station = 0; station < 9; ++station) {
-      // Four corners plus center cover the nominal range; use edge midpoints
-      // only if a viewpoint was blocked or a pickup failed.
-      if (station >= 5 && !incomplete && !failedPickup &&
-          removed >= 2 && (EXPECTED_BLOCKS == 0 || removed == EXPECTED_BLOCKS)) break;
-      Serial.print(F("Search station ")); Serial.println(station + 1);
-      int reached = goInterior(points[station][0], points[station][1]);
-      if (reached < 0) return false;
-      if (reached == 0) {
-        incomplete = true;
-        Serial.println(F("Viewpoint blocked; scan from safe stopping point."));
-      }
-      if (!learnMap()) return false;
-      printMap();
-      if (!nearestBlock()) continue;
-      if (removed >= 4) { Serial.println(F("Unexpected fifth block; inspect field.")); return false; }
-      if (removeOneBlock()) { ++removed; collected = true; break; }
-      // Retry from another viewpoint only if the claw never closed.
-      if (motionFault || !clawIsOpen || !mapReady) return false;
-      failedPickup = true;
-      Serial.println(F("Pickup not completed; try another viewpoint."));
+  if(!launchSearch()) return false;
+  // If a tag was seen at launch, enter just far enough for a safe turn and
+  // attempt it before proceeding to the center. Otherwise go directly to center.
+  if(nearestBlock()) {
+    float x,y; fieldPosition(x,y);
+    if(!insideField(x,y)) {
+      // Enter along the same diagonal used for the center trip. Do not turn
+      // the claw toward a target until there is room for the M3 side shift.
+      if(!faceHeading(atan2f(CENTER_CM-y,CENTER_CM-x))) return false;
+      float d=24.0f;
+      float echo=readSonarCm();
+      if(echo>=0) d=min(d,max(0.0f,echo-STAGING_DEPTH_CM));
+      float nx=x+d*cosf(poseTheta),ny=y+d*sinf(poseTheta);
+      if(insideField(nx,ny) && d>0.5f && !driveDistance(d)) return false;
+      fieldPosition(x,y);
     }
-    if (collected) continue; // Restart at the center after each removal.
-    // A blocked view or failed pickup is not proof the playpen is empty.
-    if (!returnHome()) return false;
-    stopDriving(); printPose();
+    if(insideField(x,y)) {
+      if(!learnMap()) return false;
+      if(nearestBlock()&&!removeOneBlock()) {
+        if(motionFault||!clawIsOpen||!mapReady) return false;
+        Serial.println(F("Launch pickup not staged; retry from center."));
+      }
+    } else {
+      Serial.println(F("Launch target too close for safe turn; check center route."));
+    }
+  }
+  for(int pass=0;pass<5;++pass) {
+    Serial.println(F("Search at center."));
+    int reached=goInterior(CENTER_CM,CENTER_CM);
+    if(reached<0) return false;
+    if(reached==0) Serial.println(F("Center route blocked; search from stopping point."));
+    if(!learnMap()) return false;
+    printMap();
+    if(nearestBlock()) {
+      if(removedCount()>=4||!removeOneBlock()) return false;
+      continue;
+    }
+    // The requested two-view search cannot prove full coverage at 55 cm range.
+    bool home=returnHome(); stopDriving(); printPose();
+    int removed=removedCount();
     Serial.print(F("Blocks removed: ")); Serial.println(removed);
-    bool countOK = removed >= 2 && (EXPECTED_BLOCKS == 0 || removed == EXPECTED_BLOCKS);
-    if (incomplete || failedPickup || !countOK)
-      Serial.println(F("Search incomplete; inspect playpen for missed blocks."));
-    return !incomplete && !failedPickup && countOK &&
-           hypotf(poseX, poseY) <= 5.0f && fabsf(poseTheta) <= 5.0f * PI / 180.0f;
+    bool countOK=removed>=2&&(EXPECTED_BLOCKS==0||removed==EXPECTED_BLOCKS);
+    if(!countOK||reached==0) Serial.println(F("Search incomplete; inspect playpen for unseen blocks."));
+    else Serial.println(F("No eligible tags at final viewpoint; inspect remaining field."));
+    return home&&countOK&&reached==1;
   }
   stopDriving(); Serial.println(F("Search limit reached; inspect field.")); return false;
 }
